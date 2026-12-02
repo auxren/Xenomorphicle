@@ -5,12 +5,18 @@
 // header-only and host-tested. This file is the shell around them:
 //
 //  * Loop() (main thread) polls the MIDI ports -- USBHost_t36 is not ISR-safe
-//    -- and pushes each message into a MidiTxRing used as a plain SPSC byte
-//    queue, then sends the MIDI clock/start/stop the clock bridge has made due.
-//  * Controller() (the 16.6 kHz ISR; NOT FLASHMEM) drains that ring into the
-//    engine and writes the eight outputs. Every engine and clock object is
-//    touched from here only, so none of them needs a lock. Anything the UI
-//    wants done to them is a flag that Controller() acts on.
+//    -- and pushes each message into a LinnRxRing (an ordered SPSC queue),
+//    then sends the MIDI clock/start/stop the clock bridge has made due. It is
+//    the only code that touches USB MIDI.
+//  * Process() (the 16.6 kHz ISR; NOT FLASHMEM) runs Controller(), which
+//    drains that ring into the engine, reads the TR jack straight from the
+//    IOFrame and writes the eight outputs straight into it. The app does not
+//    go through HS::frame at all: that frame is Quadrants' (its slew,
+//    attenuation, clock routing and auto MIDI out would all leak in here, and
+//    our writes would leak into its presets). Every engine and clock object is
+//    touched from the ISR only, so none of them needs a lock; anything the UI
+//    wants done to them is a flag that Controller() acts on. The one exception
+//    is the SUSPEND handler, which runs with interrupts masked.
 //
 // There is no global MIDI-in pump in this firmware (see ArpApp.h): an app that
 // wants MIDI polls for it itself, and PumpMidiIn() below is the small separable
@@ -22,25 +28,37 @@
 #include "../LinnEngine.h"
 #include "../LinnClock.h"
 
+// Teensy USB device state: nonzero once a host has configured us.
+extern "C" volatile uint8_t usb_configuration;
+
 namespace LinnAppNS {
 static const char* const mode_names[linn::MODE_COUNT] = {
   "Mono", "Poly 4", "Poly 2+X", "Faders"
 };
 constexpr uint8_t kDrainPerTick = 32;   // bounds ISR time on a message flood
 constexpr uint8_t kSendPerPass = 48;    // bounds Loop() time on a clock backlog
+constexpr uint32_t kMaxClockBacklog = 48;  // older owed clocks are dropped
+constexpr int kStaleDiscard = 512;      // per port, first Loop() after Resume
+constexpr uint8_t kLinnDivTag = 0xD0;   // storage: marks the linn_div byte
 }  // namespace LinnAppNS
 
 OC_APP_CLASS(AppLinnStrument, TWOCCS("LS"), "LinnStrument", "Linn"),
   public HSApplication {
 public:
   // mode, base_note, scale_1v2, bend_default (4) + 4 modes x 8 outputs x
-  // {fn, arg} (64) + clock mode, clock_out, run_out, tr_in, tr_div (5).
-  OC_APP_INTERFACE_DECLARE(AppLinnStrument, 73);
+  // {fn, arg} (64) + clock mode, clock_out, run_out, tr_in, tr_div (5) +
+  // tagged linn_div (1). A 73-byte save (no linn_div) still restores.
+  OC_APP_INTERFACE_DECLARE(AppLinnStrument, 74);
 
   void Start() final;
   void Resume() final;
   void Controller() final;
   void View() const final { DrawMenu(); }
+
+protected:
+  // Global I/O settings would reach the gate and fader outputs too (1.2x
+  // scaling on a gate, a tuning offset on a fader): the app owns them.
+  bool io_settings_allowed() const override;
 
 private:
   linn::Settings settings_;
@@ -52,13 +70,28 @@ private:
   // Loop() pushes (interrupts masked), Controller() pops. Ordered, no merging.
   LinnRxRing rx_;
 
+  // The frame the ISR is filling; the last one seen stays here so the
+  // SUSPEND handler can zero it.
+  OC::IOFrame * volatile frame_ = nullptr;
+
   // Loop-side counts of what has been sent to the MIDI ports.
   uint32_t sent_clocks_ = 0, sent_starts_ = 0, sent_stops_ = 0;
+  bool linn_running_ = false;         // a Start went out and no Stop since
+  bool stop_pending_ = false;         // Resume: tell a running Linn to stop
+
+  // Loop-side connection watch and stale-buffer flush.
+  bool host_up_[2] = {false, false};
+  bool dev_up_ = false;
+  bool discard_stale_ = false;
 
   // Set from the UI/event thread, acted on in Controller().
   volatile bool silence_ = true;      // AllNotesOff + outputs low next tick
   volatile bool reset_engine_ = true; // engine_.Reset(settings_) next tick
-  uint8_t last_div_ = 0xFF;
+  volatile bool release_ = false;     // drop voices + clock state, keep ranges
+  volatile bool bend_changed_ = false;// apply settings_.bend_default
+  // ISR-side copies, so a UI edit is applied in the ISR.
+  uint8_t last_div_ = 0xFF, last_linn_div_ = 0xFF;
+  bool was_buchla_ = false;
 
   // UI-thread state only.
   uint8_t page_ = 0;
@@ -86,19 +119,27 @@ private:
   void EditValue(int dir, int mag);
 
   void ForceScaling();
-  void ForceFrameNeutral();
   void SetMode(linn::Mode m);
   void RequestReset();
+  void RequestRelease();
+  void Suspend();
+  void WriteOutputs(OC::IOFrame *f, const int32_t v[linn::kOutputs]);
   template <typename Dev> void PumpMidiIn(Dev &device);
+  template <typename Dev> void DiscardMidiIn(Dev &device);
+  void WatchConnections();
+  void SendRealtime(uint8_t type);
   void PumpClockOut();
   void DrainRx(uint32_t now);
 };
 
 // ---------------------------------------------------------------------------
-// Only Controller() (and what it calls, all inline in the headers above) runs
-// per tick; it is left out of FLASHMEM. Everything else is drawing, storage or
-// human-rate input and is cold enough for flash.
+// Only Process()/Controller() (and what they call: WriteOutputs, DrainRx and
+// the inline engine/clock headers) run per tick; they are left out of
+// FLASHMEM. Everything else is drawing, storage, the loop or human-rate input
+// and is cold enough for flash.
 // ---------------------------------------------------------------------------
+
+FLASHMEM bool AppLinnStrument::io_settings_allowed() const { return false; }
 
 FLASHMEM void AppLinnStrument::ForceScaling() {
   // The engine's output values assume 1 V/oct scaling on every output.
@@ -108,17 +149,16 @@ FLASHMEM void AppLinnStrument::ForceScaling() {
                    OC::VOLTAGE_SCALING_1V_PER_OCT);
 }
 
-FLASHMEM void AppLinnStrument::ForceFrameNeutral() {
-  // output_slew / output_atten live in HS::frame and are shared with other
-  // apps (Quadrants sets them); either would bend this app's 1 V/oct pitch.
-  for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
-    HS::frame.output_slew[ch] = 0;
-    HS::frame.output_atten[ch] = 60;   // 100%, the boot default (HSIOFrame.h)
-  }
-}
-
+// Full reset: mode change, a restore, Init. Forgets received bend ranges.
 FLASHMEM void AppLinnStrument::RequestReset() {
   reset_engine_ = true;
+  silence_ = true;
+}
+
+// Panic, resume, a controller unplugged: every note and the clock levels drop;
+// what the controller told us about itself (bend ranges, faders) stays.
+FLASHMEM void AppLinnStrument::RequestRelease() {
+  release_ = true;
   silence_ = true;
 }
 
@@ -131,10 +171,13 @@ FLASHMEM void AppLinnStrument::Init() {
   linn::InitSettings(settings_);
   clock_ = linn::ClockSettings();
   from_buchla_.SetDiv(clock_.tr_div);
+  from_linn_.SetDiv(clock_.linn_div);
   last_div_ = clock_.tr_div;
+  last_linn_div_ = clock_.linn_div;
   rx_.reset();
   engine_.Reset(settings_);
   sent_clocks_ = sent_starts_ = sent_stops_ = 0;
+  linn_running_ = stop_pending_ = false;
   page_ = 0;
   for (uint8_t i = 0; i < 5; ++i) cursor_[i] = 0;
   editing_ = false;
@@ -142,24 +185,59 @@ FLASHMEM void AppLinnStrument::Init() {
   panic_until_ms_ = 0;
   RequestReset();
   ForceScaling();
-  ForceFrameNeutral();
 }
 
 FLASHMEM void AppLinnStrument::Start() {
   ForceScaling();
-  ForceFrameNeutral();
   RequestReset();
 }
 
 FLASHMEM void AppLinnStrument::Resume() {
   ForceScaling();
-  ForceFrameNeutral();
   // Stale messages from before the suspend must not replay. Producer is Loop()
-  // (this thread), so masking is enough against the ISR consumer.
+  // (this thread), so masking is enough against the ISR consumer. What is
+  // still sitting in the USB buffers is flushed by the next Loop() pass.
   __disable_irq();
   rx_.r = rx_.w;
+  // Clocks owed from before the suspend are stale too. The ISR's follower is
+  // reset by release_ before it can count anything new.
+  sent_clocks_ = from_buchla_.ClocksDue();
+  sent_stops_ = from_buchla_.StopsDue();
+  sent_starts_ = from_buchla_.StartsDue();
   __enable_irq();
-  RequestReset();
+  stop_pending_ = linn_running_;
+  discard_stale_ = true;
+  RequestRelease();
+}
+
+// The menu exit turns the app ISR off BEFORE this arrives (OC_apps.cpp), so a
+// flag for Controller() would never be acted on and a held gate would stay
+// high. Act here, with interrupts masked (some callers still have the ISR
+// on): drop every voice, zero the frame and push it to the DACs at once.
+FLASHMEM void AppLinnStrument::Suspend() {
+  __disable_irq();
+  engine_.ReleaseVoices();
+  from_linn_.Reset();
+  from_buchla_.Reset();
+  OC::IOFrame *f = frame_;
+  if (f) {
+    const int32_t zero[linn::kOutputs] = {};
+    WriteOutputs(f, zero);
+    OC::IO::Write(f, &io_settings_);
+  }
+  silence_ = true;
+  __enable_irq();
+}
+
+// The frame's output slots are indexed by DAC channel, which a flipped panel
+// remaps (OC_DAC.cpp); the same mapping HS::IOFrame::Send uses.
+void AppLinnStrument::WriteOutputs(OC::IOFrame *f, const int32_t v[linn::kOutputs]) {
+  const DAC_CHANNEL chan[DAC_CHANNEL_COUNT] = {
+    DAC_CHANNEL_A, DAC_CHANNEL_B, DAC_CHANNEL_C, DAC_CHANNEL_D,
+    DAC_CHANNEL_E, DAC_CHANNEL_F, DAC_CHANNEL_G, DAC_CHANNEL_H,
+  };
+  for (uint8_t ch = 0; ch < linn::kOutputs; ++ch)
+    f->outputs.set_pitch_value(chan[ch], v[ch]);
 }
 
 // Drain the ring into the engine. Realtime goes to the clock follower only:
@@ -174,17 +252,35 @@ void AppLinnStrument::DrainRx(uint32_t now) {
   }
 }
 
+void AppLinnStrument::Process(OC::IOFrame *ioframe) {
+  frame_ = ioframe;
+  Controller();
+}
+
 void AppLinnStrument::Controller() {
+  OC::IOFrame *f = frame_;
+  if (!f) return;
   const uint32_t now = OC::CORE::ticks;
 
   if (reset_engine_) {
     reset_engine_ = false;
     engine_.Reset(settings_);
   }
+  if (release_) {
+    release_ = false;
+    engine_.ReleaseVoices();
+    from_linn_.Reset();
+    from_buchla_.Reset();
+  }
+  if (bend_changed_) {
+    bend_changed_ = false;
+    engine_.SetBendDefault(settings_.bend_default);
+  }
   if (silence_) {
     silence_ = false;
     engine_.AllNotesOff();
-    for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) Out(ch, 0);
+    const int32_t zero[linn::kOutputs] = {};
+    WriteOutputs(f, zero);
     return;   // outputs are low this tick; normal service resumes next tick
   }
 
@@ -192,21 +288,31 @@ void AppLinnStrument::Controller() {
     last_div_ = clock_.tr_div;
     from_buchla_.SetDiv(clock_.tr_div);
   }
+  if (clock_.linn_div != last_linn_div_) {
+    last_linn_div_ = clock_.linn_div;
+    from_linn_.SetDiv(clock_.linn_div);
+  }
 
   DrainRx(now);
 
-  if (clock_.mode == linn::CLOCK_FROM_BUCHLA && Clock(clock_.tr_in))
+  // Leaving From Buchla mid-run: go idle so the next run starts with a Start
+  // (Loop() sends the Stop for the run that was cut off).
+  const bool buchla = clock_.mode == linn::CLOCK_FROM_BUCHLA;
+  if (was_buchla_ && !buchla) from_buchla_.Reset();
+  was_buchla_ = buchla;
+  // The TR jack itself, not Quadrants' trigger map / clock manager view of it.
+  if (buchla && (f->digital_inputs.triggered() & DIGITAL_INPUT_MASK(clock_.tr_in)))
     from_buchla_.OnPulse(now);
   from_buchla_.Tick(now);
 
   const bool from_linn = clock_.mode == linn::CLOCK_FROM_LINN;
+  int32_t v[linn::kOutputs];
   for (uint8_t ch = 0; ch < linn::kOutputs; ++ch) {
-    int32_t v;
-    if (from_linn && ch == clock_.clock_out) v = from_linn_.Pulse(now) ? linn::kFullScale : 0;
-    else if (from_linn && ch == clock_.run_out) v = from_linn_.Run() ? linn::kFullScale : 0;
-    else v = engine_.Value(settings_, ch, now);
-    Out(ch, v);
+    if (from_linn && ch == clock_.clock_out) v[ch] = from_linn_.Pulse(now) ? linn::kFullScale : 0;
+    else if (from_linn && ch == clock_.run_out) v[ch] = from_linn_.Run() ? linn::kFullScale : 0;
+    else v[ch] = engine_.Value(settings_, ch, now);
   }
+  WriteOutputs(f, v);
 }
 
 // Poll one port into rx_. In Loop(), NOT Controller(): USBHost_t36 is not
@@ -243,32 +349,86 @@ void AppLinnStrument::PumpMidiIn(Dev &device) {
   }
 }
 
+// Whatever a port buffered while the app was away (notes, clocks) is history.
+template <typename Dev>
+void AppLinnStrument::DiscardMidiIn(Dev &device) {
+  for (int n = 0; n < LinnAppNS::kStaleDiscard && device.read(); ++n) {}
+}
+
+// A controller that goes away cannot send its note-offs: silence on the drop.
+// Host ports: the device record goes when it is unplugged. Device port:
+// usb_configuration -- note the Teensy 4 core only ever sets it, so this edge
+// fires only if a host deconfigures us; a pulled cable is not seen here.
+void AppLinnStrument::WatchConnections() {
+  bool drop = false;
+  for (uint8_t i = 0; i < 2; ++i) {
+    const bool up = usbHostMIDI[i].idVendor() != 0;
+    if (host_up_[i] && !up) drop = true;
+    host_up_[i] = up;
+  }
+  const bool dev = usb_configuration != 0;
+  if (dev_up_ && !dev) drop = true;
+  dev_up_ = dev;
+  if (drop) RequestRelease();
+}
+
+// MIDI clock out goes to the USB ports only (the LinnStrument is on one of
+// them), never DIN or the preset bus, and honors Captain MIDI's clock-tx
+// routing per port.
+void AppLinnStrument::SendRealtime(uint8_t type) {
+  if (~midi_clktx_disable & mMaskUSBDev)   usbMIDI.sendRealTime(type);
+  if (~midi_clktx_disable & mMaskUSBHost)  usbHostMIDI[0].sendRealTime(type);
+  if (~midi_clktx_disable & mMaskUSBHost2) usbHostMIDI[1].sendRealTime(type);
+}
+
 // Send what ClockFromBuchla has made due since last pass. The due counters are
-// written in the ISR and read here; this loop only ever sends.
+// written in the ISR and read here, all three in one masked snapshot (clocks
+// and stops read before starts, so a Start is never seen without the clock
+// the ISR counted with it); this loop only ever sends.
 void AppLinnStrument::PumpClockOut() {
-  const uint32_t starts = from_buchla_.StartsDue();
+  __disable_irq();
   const uint32_t clocks = from_buchla_.ClocksDue();
   const uint32_t stops = from_buchla_.StopsDue();
-  if (clock_.mode != linn::CLOCK_FROM_BUCHLA) {
-    // Not our job right now: stay level so a later switch-on sends only new events.
-    sent_starts_ = starts; sent_clocks_ = clocks; sent_stops_ = stops;
-    return;
+  const uint32_t starts = from_buchla_.StartsDue();
+  __enable_irq();
+
+  if (stop_pending_ || clock_.mode != linn::CLOCK_FROM_BUCHLA) {
+    // Not our job right now (or a resume): a Linn we started is told to stop,
+    // and the counts stay level so a later switch-on sends only new events.
+    if (linn_running_) { SendRealtime(0xFC); linn_running_ = false; }
+    stop_pending_ = false;
+    if (clock_.mode != linn::CLOCK_FROM_BUCHLA) {
+      sent_starts_ = starts; sent_clocks_ = clocks; sent_stops_ = stops;
+      return;
+    }
   }
+
+  // A long stall must not end in a burst of stale clocks.
+  sent_clocks_ = linn::ClampBacklog(sent_clocks_, clocks, LinnAppNS::kMaxClockBacklog);
+
   uint8_t budget = LinnAppNS::kSendPerPass;
   while (sent_starts_ != starts && budget) {
-    HS::frame.MIDIState.SendRealTime(0xFA); ++sent_starts_; --budget;
+    SendRealtime(0xFA); ++sent_starts_; --budget; linn_running_ = true;
   }
   while (sent_clocks_ != clocks && budget) {
-    HS::frame.MIDIState.SendRealTime(0xF8); ++sent_clocks_; --budget;
+    SendRealtime(0xF8); ++sent_clocks_; --budget;
   }
   if (sent_clocks_ == clocks) {
     while (sent_stops_ != stops && budget) {
-      HS::frame.MIDIState.SendRealTime(0xFC); ++sent_stops_; --budget;
+      SendRealtime(0xFC); ++sent_stops_; --budget; linn_running_ = false;
     }
   }
 }
 
 FLASHMEM void AppLinnStrument::Loop() {
+  WatchConnections();
+  if (discard_stale_) {
+    discard_stale_ = false;
+    DiscardMidiIn(usbMIDI);
+    DiscardMidiIn(usbHostMIDI[0]);
+    DiscardMidiIn(usbHostMIDI[1]);
+    DiscardMidiIn(MIDI1);
+  }
   PumpMidiIn(usbMIDI);
   PumpMidiIn(usbHostMIDI[0]);
   PumpMidiIn(usbHostMIDI[1]);
@@ -276,12 +436,10 @@ FLASHMEM void AppLinnStrument::Loop() {
   PumpClockOut();
 }
 
-void AppLinnStrument::Process(OC::IOFrame *ioframe) { BaseController(ioframe); }
-
 FLASHMEM void AppLinnStrument::HandleAppEvent(OC::AppEvent event) {
   // A held voice must not outlive the app that was listening for its release.
   // The screensaver is not a suspend: a held drone survives it.
-  if (event == OC::APP_EVENT_SUSPEND) silence_ = true;
+  if (event == OC::APP_EVENT_SUSPEND) Suspend();
   else if (event == OC::APP_EVENT_RESUME) Resume();
 }
 
@@ -302,6 +460,7 @@ FLASHMEM size_t AppLinnStrument::SaveAppData(util::StreamBufferWriter &sb) const
   sb.Write<uint8_t>(clock_.run_out);
   sb.Write<uint8_t>(clock_.tr_in);
   sb.Write<uint8_t>(clock_.tr_div);
+  sb.Write<uint8_t>((uint8_t)(LinnAppNS::kLinnDivTag | clock_.linn_div));
   return sb.overflow() ? 0 : sb.written();
 }
 
@@ -326,6 +485,13 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
   // A short read returns zeros, which would look like a valid (all-off) layout.
   // Keep the defaults instead.
   if (sb.underflow()) return 0;
+  // linn_div came later. A 73-byte save has none, and an old save padded to
+  // an even chunk has an uninitialized byte here: only a tagged value counts.
+  uint8_t ldiv = 2;
+  if (sb.available()) {
+    const uint8_t b = sb.Read<uint8_t>();
+    if ((b & 0xF0) == LinnAppNS::kLinnDivTag && (b & 0x0F) <= 2) ldiv = b & 0x0F;
+  }
 
   s.mode = mode < linn::MODE_COUNT ? (linn::Mode)mode : linn::MODE_MONO;
   s.base_note = base <= 127 ? base : 24;
@@ -345,11 +511,10 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
   c.run_out = rout <= linn::kOutputs ? rout : 8;
   c.tr_in = trin < 4 ? trin : 0;
   c.tr_div = trdiv <= 2 ? trdiv : 2;
+  c.linn_div = ldiv;
 
   settings_ = s;
-  clock_ = c;
-  from_buchla_.SetDiv(clock_.tr_div);
-  last_div_ = clock_.tr_div;
+  clock_ = c;   // the ISR picks up a changed tr_div / linn_div itself
   RequestReset();
   // Restore runs io_settings_.Restore() after Init(), which would otherwise
   // put a saved scaling back on the outputs.
@@ -426,15 +591,17 @@ FLASHMEM uint8_t AppLinnStrument::RowCount() const {
   switch (page_) {
     case 1: return linn::kOutputs;
     case 2: return 4;
-    case 3: return clock_.mode == linn::CLOCK_OFF ? 1 : 3;
+    case 3: return clock_.mode == linn::CLOCK_OFF ? 1
+                 : clock_.mode == linn::CLOCK_FROM_LINN ? 4 : 3;
     default: return 0;
   }
 }
 
-// Clock page row -> 0 Mode, 1 Clock out, 2 Run out, 3 TR in, 4 TR div.
+// Clock page row -> 0 Mode, 1 Clock out, 2 Run out, 3 TR in, 4 TR div,
+// 5 Clock div (From Linn: MIDI clocks per pulse on the clock output).
 FLASHMEM uint8_t AppLinnStrument::ClockRowKind(uint8_t row) const {
   if (row == 0) return 0;
-  if (clock_.mode == linn::CLOCK_FROM_LINN) return row == 1 ? 1 : 2;
+  if (clock_.mode == linn::CLOCK_FROM_LINN) return row == 1 ? 1 : row == 2 ? 2 : 5;
   return row == 1 ? 3 : 4;
 }
 
@@ -553,7 +720,7 @@ FLASHMEM void AppLinnStrument::DrawClock() const {
   char b[20];
   for (uint8_t r = 0; r < rows; ++r) {
     const int y = 13 + 8 * r;
-    static const char* const labels[5] = {"Mode", "Clock out", "Run out", "TR in", "TR div"};
+    static const char* const labels[6] = {"Mode", "Clock out", "Run out", "TR in", "TR div", "Clock div"};
     const uint8_t kind = ClockRowKind(r);
     graphics.setPrintPos(2, y);
     graphics.print(labels[kind]);
@@ -573,7 +740,8 @@ FLASHMEM void AppLinnStrument::DrawClock() const {
       case 3: snprintf(b, sizeof b, "TR%d", clock_.tr_in + 1); break;
       default: {
         static const char* const d[3] = {"1/4", "1/8", "1/16"};
-        snprintf(b, sizeof b, "%s", d[clock_.tr_div < 3 ? clock_.tr_div : 2]);
+        const uint8_t div = kind == 5 ? clock_.linn_div : clock_.tr_div;
+        snprintf(b, sizeof b, "%s", d[div < 3 ? div : 2]);
         break;
       }
     }
@@ -634,7 +802,7 @@ FLASHMEM void AppLinnStrument::SnapOutputsCursor() {
 }
 
 FLASHMEM void AppLinnStrument::Panic() {
-  RequestReset();
+  RequestRelease();
   panic_until_ms_ = millis() + LinnAppNS::kPanicShowMs;
 }
 
@@ -688,7 +856,8 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       case 2: settings_.base_note = (uint8_t)clampi((int)settings_.base_note + dir * mag, 0, 127); break;
       default: {
         const int b = clampi((int)settings_.bend_default + dir, 1, 96);
-        if (b != (int)settings_.bend_default) { settings_.bend_default = (uint8_t)b; RequestReset(); }
+        // Channels whose range the controller sent (RPN 0 / MCM) keep it.
+        if (b != (int)settings_.bend_default) { settings_.bend_default = (uint8_t)b; bend_changed_ = true; }
         break;
       }
     }
@@ -701,7 +870,8 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       case 1: clock_.clock_out = (uint8_t)clampi((int)clock_.clock_out + dir, 0, linn::kOutputs - 1); break;
       case 2: clock_.run_out = (uint8_t)clampi((int)clock_.run_out + dir, 0, linn::kOutputs); break;
       case 3: clock_.tr_in = (uint8_t)clampi((int)clock_.tr_in + dir, 0, 3); break;
-      default: clock_.tr_div = (uint8_t)clampi((int)clock_.tr_div + dir, 0, 2); break;
+      case 4: clock_.tr_div = (uint8_t)clampi((int)clock_.tr_div + dir, 0, 2); break;
+      default: clock_.linn_div = (uint8_t)clampi((int)clock_.linn_div + dir, 0, 2); break;
     }
     SnapOutputsCursor();
   }

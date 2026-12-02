@@ -185,8 +185,10 @@ static DMAMEM AppContainer<void // this space intentionally left blank
   , AppScaleEditor
   , AppBackup
   // Last, so adding it moved no other app's position (the switcher files
-  // apps by position). It makes the maximal roster exactly kMaxApps.
+  // apps by position). It made the maximal roster exactly kMaxApps (32).
   , AppCalRoutine
+  // After Cal Routine for the same reason. T41_audio only; it is the 33rd app
+  // of the maximal roster (see the kMaxApps assertion below).
 #ifdef ENABLE_APP_LINNSTRUMENT
   , AppLinnStrument
 #endif
@@ -201,9 +203,11 @@ static_assert(decltype(app_container)::TotalAppDataStorageSize() < AppData::kApp
 // since the switcher is the only route between apps, a build that booted into
 // one would open on SYSTEM with the running app simply not listed.
 //
-// The maximal roster is at 32 of 32 today (Cal Routine was the 32nd), so
-// uncommenting Passencore now needs kMaxApps raised first. Fail the build
-// rather than ship a silently invisible app.
+// The maximal roster (every ENABLE_APP_* at once) is 33 today, one past
+// kMaxApps: Cal Routine was the 32nd and LinnStrument is the 33rd. No env
+// builds it -- LinnStrument is T41_audio only, and that roster fits -- but
+// enabling every app, or uncommenting Passencore, needs kMaxApps raised first.
+// Fail the build rather than ship a silently invisible app.
 static_assert(decltype(app_container)::kNumApps <= OC::AppFolders::kMaxApps,
               "More apps than the app switcher can file: raise "
               "OC::AppFolders::kMaxApps (and widen State::bits) first.");

@@ -415,10 +415,14 @@ FLASHMEM void SaveAppData() {
 // An app-data length other than the app's current one that the app can still
 // read (an older layout of its own): ApplyAppData restores such a chunk instead
 // of dropping it. n is the app-data bytes stored, up to one more than written
-// (chunks are rounded up to even). Only the Scope has older layouts so far; a
-// switch here rather than a virtual on AppBase keeps every app's vtable as it was.
+// (chunks are rounded up to even). Only the Scope and LinnStrument have older
+// layouts so far; a switch here rather than a virtual on AppBase keeps every
+// app's vtable as it was.
 static bool OlderAppDataLayoutReadable(uint16_t app_id, size_t n) {
   if (app_id == TWOCCS("SP")) return ScopeSettingsPayloadLength(n) != 0;
+  // LinnStrument: 73 bytes before the From Linn clock division was added; its
+  // RestoreAppData reads the missing byte as the default.
+  if (app_id == TWOCCS("LS")) return n == 73;
   return false;
 }
 
