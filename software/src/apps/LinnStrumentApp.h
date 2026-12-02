@@ -82,6 +82,7 @@ private:
   uint8_t RowCount() const;
   uint8_t ClockRowKind(uint8_t row) const;
   void Panic();
+  void SnapOutputsCursor();
   void EditValue(int dir, int mag);
 
   void ForceScaling();
@@ -513,7 +514,7 @@ FLASHMEM void AppLinnStrument::DrawOutputs() const {
     }
   }
   (void)vc;
-  const char *r = "R EDIT";
+  const char *r = Overridden(sel) ? nullptr : "R EDIT";
   if (editing_) r = (stage_ == 0 && ArgEditable(sel)) ? "R ARG" : "R DONE";
   Footer(r);
 }
@@ -622,6 +623,16 @@ FLASHMEM void AppLinnStrument::DrawScreensaver() const {
   }
 }
 
+// Seat the Outputs cursor on the nearest output the clock bridge has not taken.
+FLASHMEM void AppLinnStrument::SnapOutputsCursor() {
+  const int c = cursor_[1];
+  if (!Overridden((uint8_t)c)) return;
+  for (int d = 1; d < linn::kOutputs; ++d) {
+    if (c - d >= 0 && !Overridden((uint8_t)(c - d))) { cursor_[1] = (uint8_t)(c - d); return; }
+    if (c + d < linn::kOutputs && !Overridden((uint8_t)(c + d))) { cursor_[1] = (uint8_t)(c + d); return; }
+  }
+}
+
 FLASHMEM void AppLinnStrument::Panic() {
   RequestReset();
   panic_until_ms_ = millis() + LinnAppNS::kPanicShowMs;
@@ -692,6 +703,7 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       case 3: clock_.tr_in = (uint8_t)clampi((int)clock_.tr_in + dir, 0, 3); break;
       default: clock_.tr_div = (uint8_t)clampi((int)clock_.tr_div + dir, 0, 2); break;
     }
+    SnapOutputsCursor();
   }
 }
 
@@ -701,6 +713,7 @@ FLASHMEM void AppLinnStrument::HandleEncoderEvent(const UI::Event &event) {
     editing_ = false;   // a turn must never trap you in a page
     stage_ = 0;
     page_ = (uint8_t)((page_ + LinnAppNS::kPages + dir) % LinnAppNS::kPages);
+    if (page_ == 1) SnapOutputsCursor();
     return;
   }
   if (event.control != OC::CONTROL_ENCODER_R) return;
