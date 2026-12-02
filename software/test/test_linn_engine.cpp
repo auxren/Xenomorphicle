@@ -287,7 +287,14 @@ static void test_voice_index_beyond_count_is_zero() {
   CHECK(e.VoiceCount(s) == 2);
 }
 
+static void test_engine_held_count() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x90, 60, 100, 0); e.OnMessage(0x91, 64, 100, 0);
+  CHECK(e.HeldCount() == 2);
+}
+
 int main() {
+  test_engine_held_count();
   test_note_on_off_tracks_held();
   test_velocity_zero_is_note_off();
   test_same_note_two_channels_independent();

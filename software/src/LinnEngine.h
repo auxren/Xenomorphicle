@@ -258,6 +258,8 @@ class Engine {
     }
   }
 
+  uint8_t HeldCount() const { return t_.HeldCount(); }
+
   void AllNotesOff() {
     t_.ReleaseAll();
     for (uint8_t i = 0; i < kMaxVoices; ++i)
