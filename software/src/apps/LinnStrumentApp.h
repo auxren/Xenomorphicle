@@ -18,7 +18,7 @@
 
 #include "../HSApplication.h"
 #include "../HSMIDI.h"
-#include "../MidiTxRing.h"
+#include "../LinnRxRing.h"
 #include "../LinnEngine.h"
 #include "../LinnClock.h"
 
@@ -49,9 +49,8 @@ private:
   linn::ClockFromLinn from_linn_;     // ISR only
   linn::ClockFromBuchla from_buchla_; // ISR writes, Loop reads the counters
 
-  // Loop() pushes, Controller() pops. push() coalesces in place, so the push
-  // side runs with interrupts masked.
-  MidiTxRing rx_;
+  // Loop() pushes (interrupts masked), Controller() pops. Ordered, no merging.
+  LinnRxRing rx_;
 
   // Loop-side counts of what has been sent to the MIDI ports.
   uint32_t sent_clocks_ = 0, sent_starts_ = 0, sent_stops_ = 0;
@@ -65,6 +64,7 @@ private:
   bool editing_ = false;
 
   void ForceScaling();
+  void ForceFrameNeutral();
   void SetMode(linn::Mode m);
   void RequestReset();
   template <typename Dev> void PumpMidiIn(Dev &device);
@@ -85,6 +85,15 @@ FLASHMEM void AppLinnStrument::ForceScaling() {
   for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch)
     io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_SCALING, ch),
                    OC::VOLTAGE_SCALING_1V_PER_OCT);
+}
+
+FLASHMEM void AppLinnStrument::ForceFrameNeutral() {
+  // output_slew / output_atten live in HS::frame and are shared with other
+  // apps (Quadrants sets them); either would bend this app's 1 V/oct pitch.
+  for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
+    HS::frame.output_slew[ch] = 0;
+    HS::frame.output_atten[ch] = 60;   // 100%, the boot default (HSIOFrame.h)
+  }
 }
 
 FLASHMEM void AppLinnStrument::RequestReset() {
@@ -109,15 +118,23 @@ FLASHMEM void AppLinnStrument::Init() {
   editing_ = false;
   RequestReset();
   ForceScaling();
+  ForceFrameNeutral();
 }
 
 FLASHMEM void AppLinnStrument::Start() {
   ForceScaling();
+  ForceFrameNeutral();
   RequestReset();
 }
 
 FLASHMEM void AppLinnStrument::Resume() {
   ForceScaling();
+  ForceFrameNeutral();
+  // Stale messages from before the suspend must not replay. Producer is Loop()
+  // (this thread), so masking is enough against the ISR consumer.
+  __disable_irq();
+  rx_.r = rx_.w;
+  __enable_irq();
   RequestReset();
 }
 
@@ -239,8 +256,9 @@ void AppLinnStrument::Process(OC::IOFrame *ioframe) { BaseController(ioframe); }
 
 FLASHMEM void AppLinnStrument::HandleAppEvent(OC::AppEvent event) {
   // A held voice must not outlive the app that was listening for its release.
-  if (event == OC::APP_EVENT_SUSPEND || event == OC::APP_EVENT_SCREENSAVER_ON)
-    silence_ = true;
+  // The screensaver is not a suspend: a held drone survives it.
+  if (event == OC::APP_EVENT_SUSPEND) silence_ = true;
+  else if (event == OC::APP_EVENT_RESUME) Resume();
 }
 
 // --- storage ---------------------------------------------------------------
@@ -309,6 +327,9 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
   from_buchla_.SetDiv(clock_.tr_div);
   last_div_ = clock_.tr_div;
   RequestReset();
+  // Restore runs io_settings_.Restore() after Init(), which would otherwise
+  // put a saved scaling back on the outputs.
+  ForceScaling();
   return sb.read();
 }
 
