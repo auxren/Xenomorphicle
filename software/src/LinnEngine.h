@@ -64,6 +64,15 @@ class Tracker {
     }
   }
 
+  // CC123 / CC120 on a channel, or a panic: gates drop, bend etc. stay.
+  void ReleaseChannel(uint8_t ch) {
+    uint8_t w = 0;
+    for (uint8_t i = 0; i < held_count_; ++i)
+      if (held_[i].ch != ch) held_[w++] = held_[i];
+    held_count_ = w;
+  }
+  void ReleaseAll() { held_count_ = 0; }
+
   uint8_t HeldCount() const { return held_count_; }
   const Held& HeldAt(uint8_t i) const { return held_[i]; }
   const ChanState& Chan(uint8_t ch) const { return chan_[ch & 0x0F]; }
@@ -108,6 +117,7 @@ class Tracker {
     if (cc >= 1 && cc <= 8 && !(cc == 6 && rpn_sel)) { fader_[cc - 1] = val; return; }
     switch (cc) {
       case 74: c.y = val; break;
+      case 120: case 123: ReleaseChannel(ch); break;
       case 101: c.rpn_msb = val; break;
       case 100: c.rpn_lsb = val; break;
       case 6:
@@ -131,6 +141,231 @@ class Tracker {
   uint8_t default_range_ = 48;
   uint32_t order_ = 0;
   uint32_t note_ons_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+// Modes, layouts and output values
+
+constexpr uint32_t kPulseTicks = 167;   // 10 ms at 16.667 kHz
+constexpr uint32_t kRetrigTicks = 33;   // 2 ms
+
+enum Mode : uint8_t { MODE_MONO, MODE_POLY4, MODE_POLY2X, MODE_FADERS, MODE_COUNT };
+enum Fn : uint8_t {
+  FN_OFF, FN_PITCH, FN_PITCH_NOBEND, FN_GATE, FN_PULSE, FN_PRESSURE, FN_Y,
+  FN_VELOCITY, FN_RELEASE_VEL, FN_FADER, FN_COUNT
+};
+
+struct Assign { uint8_t fn; uint8_t arg; };
+
+inline void DefaultLayout(Mode m, Assign out[kOutputs]) {
+  for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{FN_OFF, 0};
+  switch (m) {
+    case MODE_MONO: {
+      static const uint8_t f[kOutputs] = {FN_PITCH, FN_GATE, FN_PRESSURE, FN_Y,
+          FN_VELOCITY, FN_RELEASE_VEL, FN_PULSE, FN_PITCH_NOBEND};
+      for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{f[i], 0};
+      break;
+    }
+    case MODE_POLY4:
+      for (uint8_t v = 0; v < 4; ++v) {
+        out[v * 2] = Assign{FN_PITCH, v};
+        out[v * 2 + 1] = Assign{FN_GATE, v};
+      }
+      break;
+    case MODE_POLY2X:
+      for (uint8_t v = 0; v < 2; ++v) {
+        out[v * 4] = Assign{FN_PITCH, v};
+        out[v * 4 + 1] = Assign{FN_GATE, v};
+        out[v * 4 + 2] = Assign{FN_PRESSURE, v};
+        out[v * 4 + 3] = Assign{FN_Y, v};
+      }
+      break;
+    case MODE_FADERS:
+      for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{FN_FADER, i};
+      break;
+    default: break;
+  }
+}
+
+struct Settings {
+  Mode mode = MODE_MONO;
+  Assign layout[MODE_COUNT][kOutputs] = {};
+  uint8_t base_note = 24;
+  bool scale_1v2 = true;
+  uint8_t bend_default = 48;
+};
+
+inline void InitSettings(Settings& s) {
+  s.mode = MODE_MONO;
+  s.base_note = 24;
+  s.scale_1v2 = true;
+  s.bend_default = 48;
+  for (uint8_t m = 0; m < MODE_COUNT; ++m) DefaultLayout((Mode)m, s.layout[m]);
+}
+
+class Engine {
+ public:
+  void Reset(const Settings& s) {
+    mode_ = s.mode;
+    t_.Reset(s.bend_default);
+    nvoices_ = VoiceCount(s);
+    seq_ = 0;
+    for (uint8_t i = 0; i < kMaxVoices; ++i) v_[i] = Voice();
+    mono_has_ = false; mono_ch_ = mono_note_ = mono_vel_ = 0;
+    pulse_valid_ = false; pulse_t_ = 0;
+  }
+
+  uint8_t VoiceCount(const Settings& s) const {
+    switch (s.mode) {
+      case MODE_MONO: return 1;
+      case MODE_POLY4: return 4;
+      case MODE_POLY2X: return 2;
+      default: return 0;
+    }
+  }
+
+  void OnMessage(uint8_t status, uint8_t d1, uint8_t d2, uint32_t now) {
+    if (mode_ == MODE_FADERS) {
+      const uint8_t k = status & 0xF0;
+      if (k == 0x80 || k == 0x90) return;    // notes do nothing here
+      t_.OnMessage(status, d1, d2);
+      return;
+    }
+    const uint8_t k = status & 0xF0, ch = status & 0x0F;
+    const bool on = (k == 0x90 && d2 != 0);
+    const bool off = (k == 0x80 || (k == 0x90 && d2 == 0));
+    const uint32_t before = t_.NoteOnCount();
+    t_.OnMessage(status, d1, d2);
+    if (k == 0xB0 && (d1 == 120 || d1 == 123)) {
+      for (uint8_t i = 0; i < nvoices_ && mode_ != MODE_MONO; ++i)
+        if (v_[i].active && v_[i].ch == ch) Release(v_[i], 0);
+    }
+    if (mode_ == MODE_MONO) {
+      MonoRefresh();
+      if (on && t_.NoteOnCount() != before && mono_has_ &&
+          mono_ch_ == ch && mono_note_ == d1) {
+        pulse_valid_ = true; pulse_t_ = now;
+      }
+      return;
+    }
+    if (on) VoiceOn(ch, d1, d2, now);
+    else if (off) {
+      for (uint8_t i = 0; i < nvoices_; ++i)
+        if (v_[i].active && v_[i].ch == ch && v_[i].note == d1) {
+          Release(v_[i], d2);
+          break;
+        }
+    }
+  }
+
+  void AllNotesOff() {
+    t_.ReleaseAll();
+    for (uint8_t i = 0; i < kMaxVoices; ++i)
+      if (v_[i].active) Release(v_[i], 0);
+  }
+
+  bool VoiceGate(uint8_t v) const {
+    return v < nvoices_ && mode_ != MODE_MONO && v_[v].active;
+  }
+
+  int32_t Value(const Settings& s, uint8_t out, uint32_t now) const {
+    if (out >= kOutputs) return 0;
+    const Assign a = s.layout[s.mode][out];
+    if (a.fn == FN_OFF) return 0;
+    if (a.fn == FN_FADER) return Scale7(t_.Fader(a.arg));
+    if (a.fn >= FN_COUNT) return 0;
+    if (a.arg >= VoiceCount(s)) return 0;
+    View w;
+    if (s.mode == MODE_MONO) {
+      w.valid = mono_has_; w.gate = t_.HeldCount() > 0;
+      w.ch = mono_ch_; w.note = mono_note_; w.vel = mono_vel_;
+      w.relvel = t_.LastReleaseVel();
+      w.pulse = pulse_valid_ && (uint32_t)(now - pulse_t_) < kPulseTicks;
+    } else {
+      const Voice& v = v_[a.arg];
+      w.valid = v.used; w.gate = v.active &&
+          !(v.retrig && (uint32_t)(now - v.retrig_t) < kRetrigTicks);
+      w.ch = v.ch; w.note = v.note; w.vel = v.vel; w.relvel = v.relvel;
+      w.pulse = v.used && (uint32_t)(now - v.start_t) < kPulseTicks;
+    }
+    switch (a.fn) {
+      case FN_PITCH: return w.valid ? Pitch(s, w, true) : 0;
+      case FN_PITCH_NOBEND: return w.valid ? Pitch(s, w, false) : 0;
+      case FN_GATE: return w.gate ? kFullScale : 0;
+      case FN_PULSE: return w.pulse ? kFullScale : 0;
+      case FN_PRESSURE: return w.valid ? Scale7(t_.Chan(w.ch).pressure) : 0;
+      case FN_Y: return w.valid ? Scale7(t_.Chan(w.ch).y) : 0;
+      case FN_VELOCITY: return w.valid ? Scale7(w.vel) : 0;
+      case FN_RELEASE_VEL: return Scale7(w.relvel);
+      default: return 0;
+    }
+  }
+
+ private:
+  struct Voice {
+    bool active = false, used = false, retrig = false;
+    uint8_t ch = 0, note = 0, vel = 0, relvel = 0;
+    uint32_t start_seq = 0, rel_seq = 0, start_t = 0, retrig_t = 0;
+  };
+  struct View {
+    bool valid = false, gate = false, pulse = false;
+    uint8_t ch = 0, note = 0, vel = 0, relvel = 0;
+  };
+
+  static int32_t Scale7(uint8_t v) { return (int32_t)v * kFullScale / 127; }
+
+  int32_t Pitch(const Settings& s, const View& w, bool bend) const {
+    int32_t p = ((int32_t)w.note - (int32_t)s.base_note) * 128;
+    if (bend) {
+      const ChanState& c = t_.Chan(w.ch);
+      p += (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
+    }
+    if (s.scale_1v2) p = p * 6 / 5;
+    if (p < 0) p = 0;
+    if (p > kFullScale) p = kFullScale;
+    return p;
+  }
+
+  void MonoRefresh() {
+    int best = -1;
+    for (uint8_t i = 0; i < t_.HeldCount(); ++i)
+      if (best < 0 || t_.HeldAt(i).order > t_.HeldAt(best).order) best = i;
+    if (best < 0) return;
+    const Held& h = t_.HeldAt(best);
+    mono_has_ = true; mono_ch_ = h.ch; mono_note_ = h.note; mono_vel_ = h.vel;
+  }
+
+  void Release(Voice& v, uint8_t vel) {
+    v.active = false; v.relvel = vel; v.rel_seq = ++seq_;
+  }
+
+  void VoiceOn(uint8_t ch, uint8_t note, uint8_t vel, uint32_t now) {
+    for (uint8_t i = 0; i < nvoices_; ++i)   // a re-struck note frees its voice
+      if (v_[i].active && v_[i].ch == ch && v_[i].note == note) Release(v_[i], 0);
+    int pick = -1;
+    for (uint8_t i = 0; i < nvoices_; ++i)
+      if (!v_[i].active && (pick < 0 || v_[i].rel_seq < v_[pick].rel_seq)) pick = i;
+    bool steal = false;
+    if (pick < 0) {
+      steal = true;
+      for (uint8_t i = 0; i < nvoices_; ++i)
+        if (pick < 0 || v_[i].start_seq < v_[pick].start_seq) pick = i;
+    }
+    Voice& v = v_[pick];
+    v.active = true; v.used = true;
+    v.ch = ch; v.note = note; v.vel = vel; v.relvel = 0;
+    v.start_seq = ++seq_; v.start_t = now;
+    v.retrig = steal; v.retrig_t = now;
+  }
+
+  Tracker t_;
+  Voice v_[kMaxVoices];
+  Mode mode_ = MODE_MONO;
+  uint8_t nvoices_ = 1;
+  uint32_t seq_ = 0;
+  bool mono_has_ = false, pulse_valid_ = false;
+  uint8_t mono_ch_ = 0, mono_note_ = 0, mono_vel_ = 0;
+  uint32_t pulse_t_ = 0;
 };
 
 }  // namespace linn

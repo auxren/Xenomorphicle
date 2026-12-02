@@ -109,6 +109,184 @@ static void test_set_default_range() {
   CHECK(t.Chan(7).range == 12);
 }
 
+// ---- Task 1 carry-overs ----
+static void test_cc6_rule() {
+  Tracker t; t.Reset(48);
+  t.OnMessage(0xB0, 6, 77);
+  CHECK(t.Fader(5) == 77);
+  Tracker u; u.Reset(48);
+  rpn(u, 0, 0, 0, 12);
+  CHECK(u.Fader(5) == 0);
+  CHECK(u.Chan(0).range == 12);
+}
+
+static void test_cc123_cc120_release_channel() {
+  Tracker t; t.Reset(48);
+  t.OnMessage(0x91, 60, 100); t.OnMessage(0x92, 62, 100);
+  t.OnMessage(0xB1, 123, 0);
+  CHECK(t.HeldCount() == 1 && t.HeldAt(0).ch == 2);
+  t.OnMessage(0xB2, 120, 0);
+  CHECK(t.HeldCount() == 0);
+}
+
+// ---- Engine ----
+static Settings mk(Mode m) { Settings s; InitSettings(s); s.mode = m; return s; }
+static void test_default_layouts_match_spec() {
+  Settings s = mk(MODE_MONO);
+  CHECK(s.layout[MODE_MONO][6].fn == FN_PULSE && s.layout[MODE_MONO][6].arg == 0);
+  CHECK(s.layout[MODE_POLY4][5].fn == FN_GATE && s.layout[MODE_POLY4][5].arg == 2);
+  CHECK(s.layout[MODE_POLY2X][7].fn == FN_Y && s.layout[MODE_POLY2X][7].arg == 1);
+  CHECK(s.layout[MODE_FADERS][3].fn == FN_FADER && s.layout[MODE_FADERS][3].arg == 3);
+}
+
+static void test_pitch_1v2_scaling() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x90, 36, 100, 0);
+  CHECK(e.Value(s, 0, 0) == 1843);
+  s.scale_1v2 = false;
+  CHECK(e.Value(s, 0, 0) == 1536);
+}
+
+static void test_pitch_clamps() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x90, 127, 100, 0);
+  CHECK(e.Value(s, 0, 0) == kFullScale);
+  e.OnMessage(0x90, 12, 100, 0);
+  CHECK(e.Value(s, 0, 0) == 0);
+}
+
+static void test_bend_full_range_48() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x91, 48, 100, 0);
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);
+  int32_t want = (24 + 48) * 128 * 6 / 5, got = e.Value(s, 0, 0);
+  CHECK(got >= want - 2 && got <= want + 2);
+}
+
+static void test_mono_last_note_and_return() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0xE1, 0x00, 0x60, 0);            // ch1 bend +4096
+  e.OnMessage(0x91, 60, 100, 0);
+  e.OnMessage(0x92, 64, 100, 1);
+  CHECK(e.Value(s, 1, 2) == kFullScale);
+  int32_t p64 = e.Value(s, 0, 2);
+  e.OnMessage(0x82, 64, 0, 3);
+  CHECK(e.Value(s, 1, 4) == kFullScale);
+  int32_t want = ((60 - 24) * 128 + 4096 * 48 / 64) * 6 / 5;
+  CHECK(e.Value(s, 0, 4) == want);
+  CHECK(p64 != e.Value(s, 0, 4));
+  e.OnMessage(0x81, 60, 0, 5);
+  CHECK(e.Value(s, 1, 6) == 0);
+  CHECK(e.Value(s, 0, 6) == want);             // keeps last pitch
+}
+
+static void test_mono_pulse_only_on_new_note() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x91, 60, 100, 1000);
+  CHECK(e.Value(s, 6, 1000) == kFullScale);
+  CHECK(e.Value(s, 6, 1000 + kPulseTicks - 1) == kFullScale);
+  CHECK(e.Value(s, 6, 1168) == 0);
+  e.OnMessage(0x92, 64, 100, 2000);
+  e.OnMessage(0x82, 64, 0, 3000);              // return to 60
+  CHECK(e.Value(s, 6, 3000) == 0);
+}
+
+static void test_pitch_nobend_ignores_bend() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x91, 48, 100, 0);
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);
+  CHECK(e.Value(s, 7, 0) == 24 * 128 * 6 / 5);
+}
+
+static void test_poly4_allocates_distinct_voices() {
+  Settings s = mk(MODE_POLY4); Engine e; e.Reset(s);
+  for (uint8_t n = 0; n < 4; ++n) e.OnMessage(0x91 + n, 40 + n * 2, 100, 0);
+  int32_t p[4];
+  for (uint8_t v = 0; v < 4; ++v) {
+    CHECK(e.Value(s, v * 2 + 1, 1000) == kFullScale);
+    CHECK(e.VoiceGate(v));
+    p[v] = e.Value(s, v * 2, 1000);
+  }
+  for (uint8_t a = 0; a < 4; ++a)
+    for (uint8_t b = a + 1; b < 4; ++b) CHECK(p[a] != p[b]);
+}
+
+static void test_poly_free_voice_released_longest_ago() {
+  Settings s = mk(MODE_POLY4); Engine e; e.Reset(s);
+  for (uint8_t n = 0; n < 4; ++n) e.OnMessage(0x91, 40 + n, 100, 0);
+  e.OnMessage(0x81, 42, 0, 1);   // voice 2 freed first
+  e.OnMessage(0x81, 40, 0, 2);   // voice 0 freed later
+  e.OnMessage(0x91, 70, 100, 3);
+  CHECK(e.Value(s, 4, 500) == ((70 - 24) * 128) * 6 / 5);   // voice 2
+  CHECK(!e.VoiceGate(0));
+}
+
+static void test_steal_oldest_and_release_of_stolen_note_is_ignored() {
+  Settings s = mk(MODE_POLY4); Engine e; e.Reset(s);
+  for (uint8_t n = 0; n < 5; ++n) e.OnMessage(0x91, 40 + n, 100, 100);
+  CHECK(e.Value(s, 0, 500) == ((44 - 24) * 128) * 6 / 5);
+  CHECK(e.Value(s, 1, 100) == 0);
+  CHECK(e.Value(s, 1, 100 + kRetrigTicks - 1) == 0);
+  CHECK(e.Value(s, 1, 100 + kRetrigTicks) == kFullScale);
+  e.OnMessage(0x81, 40, 0, 1000);
+  CHECK(e.Value(s, 1, 1001) == kFullScale);
+  CHECK(e.VoiceGate(0));
+}
+
+static void test_poly2x_expression_per_voice() {
+  Settings s = mk(MODE_POLY2X); Engine e; e.Reset(s);
+  e.OnMessage(0xD2, 30, 0, 0); e.OnMessage(0xD3, 100, 0, 0);
+  e.OnMessage(0x92, 60, 90, 0); e.OnMessage(0x93, 64, 90, 0);
+  CHECK(e.Value(s, 2, 500) == 30 * kFullScale / 127);
+  CHECK(e.Value(s, 6, 500) == 100 * kFullScale / 127);
+  e.OnMessage(0xB2, 74, 127, 0);
+  CHECK(e.Value(s, 3, 500) == kFullScale);
+  CHECK(e.Value(s, 7, 500) == 0);
+}
+
+static void test_faders_mode_values() {
+  Settings s = mk(MODE_FADERS); Engine e; e.Reset(s);
+  e.OnMessage(0xB0, 3, 127, 0);
+  e.OnMessage(0x90, 60, 100, 0);
+  CHECK(e.Value(s, 2, 0) == kFullScale);
+  for (uint8_t i = 0; i < kOutputs; ++i) if (i != 2) CHECK(e.Value(s, i, 0) == 0);
+}
+
+static void test_all_notes_off_drops_every_gate() {
+  Settings p = mk(MODE_POLY4); Engine e; e.Reset(p);
+  for (uint8_t n = 0; n < 4; ++n) e.OnMessage(0x91, 40 + n, 100, 0);
+  e.AllNotesOff();
+  for (uint8_t v = 0; v < 4; ++v) CHECK(e.Value(p, v * 2 + 1, 1000) == 0);
+  Settings m = mk(MODE_MONO); Engine f; f.Reset(m);
+  f.OnMessage(0x91, 60, 100, 0);
+  f.AllNotesOff();
+  CHECK(f.Value(m, 1, 1000) == 0);
+}
+
+static void test_cc123_drops_channel_voices() {
+  Settings s = mk(MODE_POLY4); Engine e; e.Reset(s);
+  e.OnMessage(0x91, 60, 100, 0); e.OnMessage(0x92, 62, 100, 0);
+  e.OnMessage(0xB1, 123, 0, 1);
+  CHECK(!e.VoiceGate(0) && e.VoiceGate(1));
+}
+
+static void test_single_channel_input_plays_poly() {
+  Settings s = mk(MODE_POLY4); Engine e; e.Reset(s);
+  e.OnMessage(0x90, 60, 100, 0); e.OnMessage(0x90, 64, 100, 0); e.OnMessage(0x90, 67, 100, 0);
+  CHECK(e.VoiceGate(0) && e.VoiceGate(1) && e.VoiceGate(2) && !e.VoiceGate(3));
+  int32_t b[3] = {e.Value(s, 0, 500), e.Value(s, 2, 500), e.Value(s, 4, 500)};
+  e.OnMessage(0xE0, 0x00, 0x60, 0);
+  for (int i = 0; i < 3; ++i) CHECK(e.Value(s, i * 2, 500) > b[i]);
+}
+
+static void test_voice_index_beyond_count_is_zero() {
+  Settings s = mk(MODE_POLY2X); Engine e; e.Reset(s);
+  s.layout[MODE_POLY2X][0] = Assign{FN_GATE, 3};
+  e.OnMessage(0x90, 60, 100, 0);
+  CHECK(e.Value(s, 0, 500) == 0);
+  CHECK(e.VoiceCount(s) == 2);
+}
+
 int main() {
   test_note_on_off_tracks_held();
   test_velocity_zero_is_note_off();
@@ -121,6 +299,24 @@ int main() {
   test_release_velocity_recorded();
   test_cc74_y_and_note_on_count();
   test_set_default_range();
+  test_cc6_rule();
+  test_cc123_cc120_release_channel();
+  test_default_layouts_match_spec();
+  test_pitch_1v2_scaling();
+  test_pitch_clamps();
+  test_bend_full_range_48();
+  test_mono_last_note_and_return();
+  test_mono_pulse_only_on_new_note();
+  test_pitch_nobend_ignores_bend();
+  test_poly4_allocates_distinct_voices();
+  test_poly_free_voice_released_longest_ago();
+  test_steal_oldest_and_release_of_stolen_note_is_ignored();
+  test_poly2x_expression_per_voice();
+  test_faders_mode_values();
+  test_all_notes_off_drops_every_gate();
+  test_cc123_drops_channel_voices();
+  test_single_channel_input_plays_poly();
+  test_voice_index_beyond_count_is_zero();
   printf("test_linn_engine: %d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;
 }
