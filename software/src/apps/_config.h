@@ -69,6 +69,9 @@ namespace menu = OC::menu;
 #ifdef ENABLE_APP_BUNGVERB
 #include "BungverbApp.h"
 #endif
+#ifdef ENABLE_APP_LINNSTRUMENT
+#include "LinnStrumentApp.h"
+#endif
 #include "Backup.h"
 #include "SETTINGS.h"
 #include "CalRoutine.h"
@@ -184,6 +187,9 @@ static DMAMEM AppContainer<void // this space intentionally left blank
   // Last, so adding it moved no other app's position (the switcher files
   // apps by position). It makes the maximal roster exactly kMaxApps.
   , AppCalRoutine
+#ifdef ENABLE_APP_LINNSTRUMENT
+  , AppLinnStrument
+#endif
 > app_container;
 
 static_assert(decltype(app_container)::TotalAppDataStorageSize() < AppData::kAppDataSize,

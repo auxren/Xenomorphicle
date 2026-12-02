@@ -106,6 +106,7 @@ static const DefaultEntry kDefaults[] = {
   { TWOCCS("C8"), FOLDER_SYSTEM },   // Calibr8or
   { TWOCCS("BU"), FOLDER_SYSTEM },   // Back It Up!
   { TWOCCS("MI"), FOLDER_SYSTEM },   // Captain MIDI
+  { TWOCCS("LS"), FOLDER_SYSTEM },   // LinnStrument
   { TWOCCS("2E"), FOLDER_SYSTEM },   // 200e Modules
   { TWOCCS("RF"), FOLDER_SYSTEM },   // References, voltages
   { TWOCCS("CR"), FOLDER_SYSTEM },   // Cal Routine
