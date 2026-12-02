@@ -122,6 +122,7 @@ suite test_card_sectors
 suite test_audio_graph_order
 suite test_f32_int_convert
 suite test_arp_engine
+suite test_linn_engine
 suite test_audio_graph_topo
 suite test_fade
 suite test_xfade_table
