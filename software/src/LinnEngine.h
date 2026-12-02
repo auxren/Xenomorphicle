@@ -27,6 +27,7 @@ struct ChanState {
   uint8_t y;               // CC74
   uint8_t range;           // bend range in semitones
   uint8_t rpn_msb, rpn_lsb;
+  bool range_rx;           // range came from RPN 0 / MCM, not the default
 };
 
 class Tracker {
@@ -43,6 +44,7 @@ class Tracker {
       chan_[c].pressure = 0;
       chan_[c].y = 0;
       chan_[c].range = default_range;
+      chan_[c].range_rx = false;
       chan_[c].rpn_msb = 127;   // RPN null
       chan_[c].rpn_lsb = 127;
     }
@@ -79,9 +81,12 @@ class Tracker {
   uint8_t LastReleaseVel() const { return release_vel_; }
   uint8_t Fader(uint8_t i) const { return fader_[i & 7]; }
   uint32_t NoteOnCount() const { return note_ons_; }
+  // The manual fallback: a channel whose range the controller sent (RPN 0
+  // or an MCM) keeps it.
   void SetDefaultRange(uint8_t semis) {
     default_range_ = semis;
-    for (uint8_t c = 0; c < 16; ++c) chan_[c].range = semis;
+    for (uint8_t c = 0; c < 16; ++c)
+      if (!chan_[c].range_rx) chan_[c].range = semis;
   }
 
  private:
@@ -123,10 +128,14 @@ class Tracker {
       case 6:
         if (c.rpn_msb == 0 && c.rpn_lsb == 0) {
           c.range = val;
+          c.range_rx = true;
         } else if (c.rpn_msb == 0 && c.rpn_lsb == 6 && ch == 0) {
           // MPE Configuration Message: the zone is (re)defined, so every
           // member channel goes back to the MPE default of 48.
-          for (uint8_t m = 1; m < 16; ++m) chan_[m].range = 48;
+          for (uint8_t m = 1; m < 16; ++m) {
+            chan_[m].range = 48;
+            chan_[m].range_rx = true;
+          }
         }
         break;
       default: break;
@@ -259,6 +268,22 @@ class Engine {
   }
 
   uint8_t HeldCount() const { return t_.HeldCount(); }
+  const Tracker& Track() const { return t_; }
+
+  // Panic / resume: every note and voice is dropped and forgotten (outputs go
+  // to 0 V, not to the last pitch), but what the controller told us about
+  // itself -- per-channel bend range from RPN 0 / MCM, controller levels and
+  // the faders -- stays. Only a mode change needs Reset().
+  void ReleaseVoices() {
+    t_.ReleaseAll();
+    for (uint8_t i = 0; i < kMaxVoices; ++i) v_[i] = Voice();
+    mono_has_ = false; mono_ch_ = mono_note_ = mono_vel_ = 0;
+    pulse_valid_ = false; pulse_t_ = 0;
+  }
+
+  // A new manual bend range: applied to every channel the controller has not
+  // sent a range for. Nothing else changes.
+  void SetBendDefault(uint8_t semis) { t_.SetDefaultRange(semis); }
 
   void AllNotesOff() {
     t_.ReleaseAll();

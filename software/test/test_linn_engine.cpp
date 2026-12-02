@@ -293,6 +293,63 @@ static void test_engine_held_count() {
   CHECK(e.HeldCount() == 2);
 }
 
+// ---- Final review I2: panic/resume keep ranges and faders ----
+static void test_release_voices_keeps_rpn_range_and_faders() {
+  Settings s = mk(MODE_POLY4); Engine e; e.Reset(s);
+  e.OnMessage(0xB1, 101, 0, 0); e.OnMessage(0xB1, 100, 0, 0); e.OnMessage(0xB1, 6, 24, 0);
+  e.OnMessage(0xB1, 101, 127, 0); e.OnMessage(0xB1, 100, 127, 0);
+  e.OnMessage(0xB0, 3, 100, 0);
+  e.OnMessage(0x91, 60, 100, 0);
+  CHECK(e.VoiceGate(0));
+  e.ReleaseVoices();
+  CHECK(e.HeldCount() == 0);
+  CHECK(!e.VoiceGate(0));
+  CHECK(e.Track().Chan(1).range == 24);
+  CHECK(e.Track().Fader(2) == 100);
+  // A new note bends by the RPN range, not the default.
+  e.OnMessage(0x91, 48, 100, 0);
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);
+  s.scale_1v2 = false;
+  int32_t want = (24 + 24) * 128, got = e.Value(s, 0, 0);
+  CHECK(got >= want - 2 && got <= want + 2);
+}
+
+static void test_release_voices_drops_pitch_state() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x90, 36, 100, 0);
+  CHECK(e.Value(s, 0, 0) != 0);
+  e.ReleaseVoices();
+  CHECK(e.Value(s, 0, 0) == 0);      // voice state reset, not just released
+  CHECK(e.Value(s, 1, 0) == 0);      // gate low
+}
+
+static void test_bend_default_spares_rpn_channels() {
+  Tracker t; t.Reset(48);
+  rpn(t, 3, 0, 0, 24);
+  t.SetDefaultRange(12);
+  CHECK(t.Chan(3).range == 24);
+  CHECK(t.Chan(7).range == 12);
+  // MCM is a received range too (48 for every member channel).
+  rpn(t, 0, 0, 6, 15);
+  t.SetDefaultRange(2);
+  CHECK(t.Chan(7).range == 48);
+  CHECK(t.Chan(0).range == 2);       // the manager channel got no range
+  // A full reset forgets what was received.
+  t.Reset(48);
+  t.SetDefaultRange(12);
+  CHECK(t.Chan(3).range == 12);
+}
+
+static void test_engine_set_bend_default() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0xB2, 101, 0, 0); e.OnMessage(0xB2, 100, 0, 0); e.OnMessage(0xB2, 6, 24, 0);
+  e.OnMessage(0xB0, 1, 55, 0);
+  e.SetBendDefault(12);
+  CHECK(e.Track().Chan(2).range == 24);
+  CHECK(e.Track().Chan(5).range == 12);
+  CHECK(e.Track().Fader(0) == 55);
+}
+
 int main() {
   test_engine_held_count();
   test_note_on_off_tracks_held();
@@ -324,6 +381,10 @@ int main() {
   test_cc123_drops_channel_voices();
   test_single_channel_input_plays_poly();
   test_voice_index_beyond_count_is_zero();
+  test_release_voices_keeps_rpn_range_and_faders();
+  test_release_voices_drops_pitch_state();
+  test_bend_default_spares_rpn_channels();
+  test_engine_set_bend_default();
   printf("test_linn_engine: %d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;
 }
