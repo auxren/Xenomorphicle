@@ -172,3 +172,29 @@ Oren picked 1.
 - Faders: 7-bit CC1–8; accept the split's channel or omni.
 - Clock pulse length and the run-gate behavior on Start/Stop.
 - Storage layout and size.
+
+## Amendment 2026-12-03: Mono pitch over the 200e bus (Oren: "lets try 2")
+
+Oren: in Mono, the 200e bus carries the note to the 259e as plain note-on
+(no bend messages); out A carries only the slide, which he patches into the
+259e pitch CV input, where it adds to the bus note.
+
+- **Pitch to** (Mono): *Bus A* (default), *Bus B*, or *CV*. On a bus
+  setting, every change of the sounding note (new note or legato return)
+  queues a note-on on that bus line. The 259e has no note-off and ignores
+  velocity; gate stays on CV out B.
+- **Slide range**: 12 / 24 (default) / 48 semitones. The slide CV puts
+  "no slide" at range x 0.1 V (2.4 V at 24, 1.2 V/oct), so the full slide
+  fits 0-10 V; the bus note is sent `range` semitones lower to cancel that
+  standing offset (note 60 -> bus 36 at range 24). Notes below `range`
+  clamp to bus note 0. Slides beyond +/- range clip.
+- New output function **slide**: (range + clamp(bend semitones, +/-range))
+  semitones at the pitch scale. Default Mono layout A becomes slide.
+- On Resume, mode change and panic: one pitch-bend centre on the chosen bus
+  line, so a stale bend from elsewhere does not offset the 259e.
+- If the bus is not running (`PresetBus::Enabled()` false), the Settings page
+  says so; nothing else changes.
+- Calls (Claude's): the slide zero is derived from the range, not a separate
+  setting; slide is offered in every mode's function list (per voice).
+- Bench: how the 259e sums bus note and CV input, remote-enable for bend
+  centre, slide accuracy given the 259e's old input calibration record.
