@@ -127,7 +127,11 @@ class Tracker {
   uint32_t down_ms_ = 0, gap_ms_ = 0, try_ms_ = 0, msg_ms_ = 0;
   Msg msg_ = MSG_NONE;
 
-  static void cp(char *d, const char *s) { strncpy(d, s, kCols); d[kCols] = 0; }
+  static void cp(char *d, const char *s) {
+    size_t i = 0;
+    for (; i < kCols && s[i]; ++i) d[i] = s[i];
+    d[i] = 0;
+  }
   static Msg refusal_msg(Refusal r) {
     return r == FW_CARD ? MSG_REF_FW : r == CAL_RUN ? MSG_REF_CAL : MSG_REF_MASTER;
   }
