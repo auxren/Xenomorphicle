@@ -19,7 +19,7 @@ static void test_rpn_burst_order() {
   CHECK(ring.pending() == 6);
   linn::Tracker t; t.Reset(48);
   for (auto &m : msgs) {
-    uint32_t v; CHECK(ring.peek(v));
+    uint32_t v = 0; CHECK(ring.peek(v));
     CHECK((uint8_t)v == m[0] && (uint8_t)(v >> 8) == m[1] && (uint8_t)(v >> 16) == m[2]);
     ring.pop();
     t.OnMessage((uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16));
@@ -40,7 +40,7 @@ static void test_overflow_and_wrap() {
   for (int i = 0; i < 128; ++i) CHECK(ring.push(0x90, (uint8_t)i, 1));
   CHECK(!ring.push(0x90, 0, 1));
   CHECK(ring.dropped == 1);
-  uint32_t v; CHECK(ring.peek(v)); CHECK(((v >> 8) & 0xFF) == 0);   // newest dropped
+  uint32_t v = 0; CHECK(ring.peek(v)); CHECK(((v >> 8) & 0xFF) == 0);   // newest dropped
   for (int i = 0; i < 300; ++i) { ring.pop(); ring.push(0x90, (uint8_t)i, 1); }
   CHECK(ring.pending() == 128);
 }
