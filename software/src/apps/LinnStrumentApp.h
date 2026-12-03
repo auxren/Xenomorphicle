@@ -286,7 +286,8 @@ void AppLinnStrument::Controller() {
   if (bus_centre_) {
     bus_centre_ = false;
     // A stale bend from elsewhere must not offset the 259e.
-    if (settings_.pitch_bus) OC::PresetBus::QueueMidiTx(0xE0, settings_.pitch_bus, 0x00, 0x40);
+    if (settings_.pitch_bus && settings_.mode == linn::MODE_MONO)
+      OC::PresetBus::QueueMidiTx(0xE0, settings_.pitch_bus, 0x00, 0x40);
   }
   if (silence_) {
     silence_ = false;
@@ -568,7 +569,7 @@ static const char* const fn_codes[linn::FN_COUNT] = {
 };
 static const char* const fn_names[linn::FN_COUNT] = {
   "Off", "Pitch", "Pitch nobend", "Gate", "Pulse", "Pressure", "Slide Y",
-  "Velocity", "Release vel", "Fader", "Slide"
+  "Velocity", "Release vel", "Fader", "X slide"
 };
 static const char* const note_names[12] = {
   "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
@@ -909,7 +910,11 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
         static const uint8_t order[3] = {1, 2, 0};
         int i = 0;
         while (i < 2 && order[i] != settings_.pitch_bus) ++i;
-        settings_.pitch_bus = order[clampi(i + dir, 0, 2)];
+        const uint8_t nb = order[clampi(i + dir, 0, 2)];
+        if (nb != settings_.pitch_bus) {
+          settings_.pitch_bus = nb;
+          bus_centre_ = true;   // centre the new line (no-op for CV)
+        }
         break;
       }
       default: {
