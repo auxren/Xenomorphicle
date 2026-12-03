@@ -19,7 +19,10 @@ constexpr uint8_t kMaxHeld = 16;
 constexpr uint8_t kMaxVoices = 4;
 constexpr uint8_t kOutputs = 8;
 
-struct Held { uint8_t ch; uint8_t note; uint8_t vel; uint32_t order; };
+// pat: this note's polyphonic aftertouch (0xA0), used instead of the channel's
+// pressure once the note has received one (LinnStrument One Channel mode).
+struct Held { uint8_t ch; uint8_t note; uint8_t vel; uint32_t order;
+              uint8_t pat; bool has_pat; };
 
 struct ChanState {
   int16_t bend;            // -8192..8191
@@ -58,6 +61,7 @@ class Tracker {
         if (d2 == 0) NoteOff(ch, d1, 0); else NoteOn(ch, d1, d2);
         break;
       case 0xB0: Control(ch, d1, d2); break;
+      case 0xA0: PolyPressure(ch, d1, d2); break;
       case 0xD0: chan_[ch].pressure = d1 & 0x7F; break;
       case 0xE0:
         chan_[ch].bend = (int16_t)((((int)(d2 & 0x7F)) << 7 | (d1 & 0x7F)) - 8192);
@@ -74,6 +78,15 @@ class Tracker {
     held_count_ = w;
   }
   void ReleaseAll() { held_count_ = 0; }
+
+  // A held note's pressure: its poly aftertouch if it has had one, else
+  // its channel's pressure.
+  uint8_t Pressure(uint8_t ch, uint8_t note) const {
+    for (uint8_t i = 0; i < held_count_; ++i)
+      if (held_[i].ch == ch && held_[i].note == note && held_[i].has_pat)
+        return held_[i].pat;
+    return chan_[ch & 0x0F].pressure;
+  }
 
   uint8_t HeldCount() const { return held_count_; }
   const Held& HeldAt(uint8_t i) const { return held_[i]; }
@@ -106,6 +119,15 @@ class Tracker {
     if (held_count_ >= kMaxHeld) return;   // full: the newest is dropped
     Held& h = held_[held_count_++];
     h.ch = ch; h.note = note; h.vel = vel; h.order = order_++;
+    h.pat = 0; h.has_pat = false;
+  }
+
+  void PolyPressure(uint8_t ch, uint8_t note, uint8_t val) {
+    for (uint8_t i = 0; i < held_count_; ++i)
+      if (held_[i].ch == ch && held_[i].note == note) {
+        held_[i].pat = val & 0x7F; held_[i].has_pat = true;
+        return;
+      }
   }
 
   void NoteOff(uint8_t ch, uint8_t note, uint8_t vel) {
@@ -349,7 +371,7 @@ class Engine {
       case FN_PITCH_NOBEND: return w.valid ? Pitch(s, w, false) : 0;
       case FN_GATE: return w.gate ? kFullScale : 0;
       case FN_PULSE: return w.pulse ? kFullScale : 0;
-      case FN_PRESSURE: return w.valid ? Scale7(t_.Chan(w.ch).pressure) : 0;
+      case FN_PRESSURE: return w.valid ? Scale7(t_.Pressure(w.ch, w.note)) : 0;
       case FN_Y: return w.valid ? Scale7(t_.Chan(w.ch).y) : 0;
       case FN_VELOCITY: return w.valid ? Scale7(w.vel) : 0;
       case FN_RELEASE_VEL: return Scale7(w.relvel);

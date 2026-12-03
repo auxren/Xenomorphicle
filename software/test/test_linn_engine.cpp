@@ -433,7 +433,38 @@ static void test_slide_layouts() {
   CHECK(FN_SLIDE == FN_FADER + 1 && FN_COUNT == FN_SLIDE + 1);
 }
 
+static void test_poly_aftertouch_one_channel() {
+  // LinnStrument "One Channel" mode: everything on ch1, pressure as poly AT.
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);     // C = pressure
+  e.OnMessage(0x90, 60, 90, 0); e.OnMessage(0xA0, 60, 64, 0);
+  CHECK(e.Value(s, 2, 500) == 64 * kFullScale / 127);
+  e.OnMessage(0x90, 67, 90, 0);                          // new note, no AT yet
+  CHECK(e.Value(s, 2, 500) == 0);
+  e.OnMessage(0xA0, 67, 127, 0);
+  CHECK(e.Value(s, 2, 500) == kFullScale);
+  e.OnMessage(0xA0, 60, 20, 0);                          // the held, silent note
+  CHECK(e.Value(s, 2, 500) == kFullScale);
+  e.OnMessage(0x80, 67, 0, 0);                           // legato return to 60
+  CHECK(e.Value(s, 2, 500) == 20 * kFullScale / 127);
+  // Poly 2+X: each voice reads its own note's pressure on the shared channel.
+  Settings p = mk(MODE_POLY2X); Engine f; f.Reset(p);
+  f.OnMessage(0x90, 60, 90, 0); f.OnMessage(0x90, 64, 90, 0);
+  f.OnMessage(0xA0, 60, 30, 0); f.OnMessage(0xA0, 64, 100, 0);
+  CHECK(f.Value(p, 2, 500) == 30 * kFullScale / 127);
+  CHECK(f.Value(p, 6, 500) == 100 * kFullScale / 127);
+}
+
+static void test_channel_pressure_still_used_without_poly_at() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x92, 60, 90, 0); e.OnMessage(0xD2, 50, 0, 0);
+  CHECK(e.Value(s, 2, 500) == 50 * kFullScale / 127);
+  e.OnMessage(0xA1, 60, 99, 0);                          // other channel's note
+  CHECK(e.Value(s, 2, 500) == 50 * kFullScale / 127);
+}
+
 int main() {
+  test_poly_aftertouch_one_channel();
+  test_channel_pressure_still_used_without_poly_at();
   test_engine_held_count();
   test_note_on_off_tracks_held();
   test_velocity_zero_is_note_off();
