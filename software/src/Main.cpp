@@ -56,6 +56,7 @@
 #include "PresetBus.h"
 #include "PresetBusUI.h"
 #include "FwCardScreen.h"
+#include "XyChord.h"
 #include "Bus200eBridgeUsb.h"
 #include "HSUtils.h"
 #include "CvMeter.h"
@@ -1259,6 +1260,50 @@ FLASHMEM __attribute__((noinline)) static bool FwCardScreenDraw() {
 }
 #endif
 
+#if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
+// X+Y panel chord (XyChord.h): hold both for 600 ms to send POLL_DONE then
+// REMOTE_ENABLE on the 200e bus. Reads the raw panel pins and never touches the
+// UI event queue, so every app still sees X and Y exactly as before. Inactive
+// while Quadrants is the active app (X+Y is its Audio Setup shortcut) and
+// whenever the app switcher / screensaver is up. Deliberate manual action:
+// remote-enable makes modules restore their saved preset.
+static XyChord::Tracker xy_chord;
+
+FLASHMEM __attribute__((noinline)) static void XyChordPump() {
+  XyChord::Inputs in;
+  in.x = OC::ui.read_immediate(OC::CONTROL_BUTTON_X);
+  in.y = OC::ui.read_immediate(OC::CONTROL_BUTTON_Y);
+  in.app_ok = (OC::UI_MODE_MENU == ui_mode) &&
+              (OC::global_settings.current_app_id != TWOCCS("QS"));
+  if (OC::PresetBus::FwCardMode()) in.refusal = XyChord::FW_CARD;
+  else if (CalRoutinePorts::CalRunActive()) in.refusal = XyChord::CAL_RUN;
+  else if (OC::PresetBus::MasterBusyForChord()) in.refusal = XyChord::MASTER_BUSY;
+  const uint32_t now = millis();
+  const bool was_msg = xy_chord.MessageActive(now);
+  const XyChord::Action a = xy_chord.Update(now, in);
+  if (a == XyChord::SEND_POLL_DONE)
+    xy_chord.Sent(now, a, OC::PresetBus::SendPollDone());
+  else if (a == XyChord::SEND_REMOTE_ENABLE)
+    xy_chord.Sent(now, a, OC::PresetBus::SendRemoteEnable());
+  if (xy_chord.TakeLogged()) Serial.println("chord: X+Y poll-done + remote-enable sent");
+  if (was_msg != xy_chord.MessageActive(now) || xy_chord.MessageActive(now)) MENU_REDRAW = 1;
+}
+
+// Short message box over whatever the app drew (same look as the firmware-card
+// screen: frame, 6x8 text rows).
+FLASHMEM __attribute__((noinline)) static void XyChordDraw() {
+  if (!xy_chord.MessageActive(millis())) return;
+  char rows[2][XyChord::kCols + 1];
+  xy_chord.Rows(rows);
+  graphics.clearRect(2, 18, 124, 28);
+  graphics.drawFrame(2, 18, 124, 28);
+  graphics.setPrintPos(6, 24);
+  graphics.print(rows[0]);
+  graphics.setPrintPos(6, 35);
+  graphics.print(rows[1]);
+}
+#endif
+
 // Called from Ui::DispatchEvents (OC_ui.cpp): true = the firmware-card screen is
 // up and took the event. See FwCardScreen::Tracker::Swallow for what dismisses.
 bool FwCardScreenSwallow(bool press) {
@@ -1351,6 +1396,9 @@ FLASHMEM __attribute__((noinline)) void loop() {
         ++menu_draw_count;
       }
 
+#if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
+      XyChordDraw();
+#endif
       MENU_REDRAW = 0;
       last_redraw_time = ui.ticks();
       GRAPHICS_END_FRAME();
@@ -1367,6 +1415,9 @@ FLASHMEM __attribute__((noinline)) void loop() {
                                      // just-applied RECALL in the same pass
     OC::PresetBus::Task();
     OC::PresetBusUI::Task();
+#if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
+    XyChordPump();
+#endif
     OC::Bus200eBridgeUsb::Task();
     HS::ClockRoutingPump();
 #ifdef CVMETER_ENABLED
