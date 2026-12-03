@@ -425,11 +425,11 @@ static void test_bus_note_change_flag() {
 
 static void test_slide_layouts() {
   Settings s = mk(MODE_MONO);
-  CHECK(s.layout[MODE_MONO][0].fn == FN_SLIDE);
+  CHECK(s.layout[MODE_MONO][0].fn == FN_PITCH);   // CV is the default
   CHECK(s.layout[MODE_POLY4][0].fn == FN_PITCH);
   CHECK(s.layout[MODE_POLY2X][2].fn == FN_PRESSURE);
   CHECK(s.layout[MODE_FADERS][0].fn == FN_FADER);
-  CHECK(s.pitch_bus == 1 && s.slide_range == 24);
+  CHECK(s.pitch_bus == 0 && s.slide_range == 24);
   CHECK(FN_SLIDE == FN_FADER + 1 && FN_COUNT == FN_SLIDE + 1);
 }
 
@@ -462,7 +462,24 @@ static void test_channel_pressure_still_used_without_poly_at() {
   CHECK(e.Value(s, 2, 500) == 50 * kFullScale / 127);
 }
 
+static void test_set_pitch_to_swaps_output_a() {
+  Settings s = mk(MODE_MONO);
+  SetPitchTo(s, 1);
+  CHECK(s.pitch_bus == 1 && s.layout[MODE_MONO][0].fn == FN_SLIDE);
+  SetPitchTo(s, 2);
+  CHECK(s.pitch_bus == 2 && s.layout[MODE_MONO][0].fn == FN_SLIDE);
+  SetPitchTo(s, 0);
+  CHECK(s.pitch_bus == 0 && s.layout[MODE_MONO][0].fn == FN_PITCH);
+  s.layout[MODE_MONO][0] = Assign{FN_Y, 0};          // user's own choice stays
+  SetPitchTo(s, 1);
+  CHECK(s.layout[MODE_MONO][0].fn == FN_Y);
+  CHECK(s.layout[MODE_POLY4][0].fn == FN_PITCH);     // other modes untouched
+  SetPitchTo(s, 9);
+  CHECK(s.pitch_bus == 0);
+}
+
 int main() {
+  test_set_pitch_to_swaps_output_a();
   test_poly_aftertouch_one_channel();
   test_channel_pressure_still_used_without_poly_at();
   test_engine_held_count();

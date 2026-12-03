@@ -755,7 +755,12 @@ FLASHMEM void AppLinnStrument::DrawSettings() const {
       else graphics.invertRect(1, y - 1, 70, 9);
     }
   }
-  Footer(editing_ ? "R DONE" : "R EDIT");
+  if (cursor_[2] == 4 && settings_.pitch_bus) {
+    graphics.setPrintPos(2, 55);
+    graphics.print("All modules hear bus");
+  } else {
+    Footer(editing_ ? "R DONE" : "R EDIT");
+  }
 }
 
 FLASHMEM void AppLinnStrument::DrawClock() const {
@@ -906,13 +911,14 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
         break;
       }
       case 4: {
-        // Shown as Bus A, Bus B, CV; stored 1, 2, 0.
-        static const uint8_t order[3] = {1, 2, 0};
+        // Shown as CV, Bus A, Bus B; stored 0, 1, 2. CV is the default:
+        // bus frames go to general call, so every module on the bus gets them.
+        static const uint8_t order[3] = {0, 1, 2};
         int i = 0;
         while (i < 2 && order[i] != settings_.pitch_bus) ++i;
         const uint8_t nb = order[clampi(i + dir, 0, 2)];
         if (nb != settings_.pitch_bus) {
-          settings_.pitch_bus = nb;
+          linn::SetPitchTo(settings_, nb);
           bus_centre_ = true;   // centre the new line (no-op for CV)
         }
         break;

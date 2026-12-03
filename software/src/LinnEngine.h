@@ -192,7 +192,7 @@ inline void DefaultLayout(Mode m, Assign out[kOutputs]) {
   for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{FN_OFF, 0};
   switch (m) {
     case MODE_MONO: {
-      static const uint8_t f[kOutputs] = {FN_SLIDE, FN_GATE, FN_PRESSURE, FN_Y,
+      static const uint8_t f[kOutputs] = {FN_PITCH, FN_GATE, FN_PRESSURE, FN_Y,
           FN_VELOCITY, FN_RELEASE_VEL, FN_PULSE, FN_PITCH_NOBEND};
       for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{f[i], 0};
       break;
@@ -224,7 +224,7 @@ struct Settings {
   uint8_t base_note = 24;
   bool scale_1v2 = true;
   uint8_t bend_default = 48;
-  uint8_t pitch_bus = 1;     // Mono: 0 CV, 1 bus A, 2 bus B
+  uint8_t pitch_bus = 0;     // Mono: 0 CV (default), 1 bus A, 2 bus B
   uint8_t slide_range = 24;  // semitones: 12 / 24 / 48
 };
 
@@ -233,9 +233,19 @@ inline void InitSettings(Settings& s) {
   s.base_note = 24;
   s.scale_1v2 = true;
   s.bend_default = 48;
-  s.pitch_bus = 1;
+  s.pitch_bus = 0;
   s.slide_range = 24;
   for (uint8_t m = 0; m < MODE_COUNT; ++m) DefaultLayout((Mode)m, s.layout[m]);
+}
+
+// "Pitch to": picks the Mono bus line (0 = CV) and keeps Mono output A
+// matching it -- full pitch on CV, the slide alone when the bus carries the
+// note. A only changes while it holds one of those two functions.
+inline void SetPitchTo(Settings& s, uint8_t bus) {
+  s.pitch_bus = bus > 2 ? 0 : bus;
+  Assign& a = s.layout[MODE_MONO][0];
+  if (s.pitch_bus && a.fn == FN_PITCH) a.fn = FN_SLIDE;
+  else if (!s.pitch_bus && a.fn == FN_SLIDE) a.fn = FN_PITCH;
 }
 
 class Engine {
