@@ -1748,6 +1748,24 @@ uint16_t FwVersionFrames() { return fw_version_frames; }
 static constexpr uint8_t kPollDone[] = { 0x04, 0x00, 0x22, 0x14, 0xFF };
 FLASHMEM int SendPollDone() { return SendRawFrame(kPollDone, sizeof(kPollDone)); }
 
+// "Remote enable" (0x16, general call), what the WPM sent right after 0x14 about
+// 2 s after case power-up. Only the X+Y panel chord sends it (XyChord.h): it
+// makes modules restore their saved preset, so it is a deliberate manual action
+// and never part of the boot poll.
+static constexpr uint8_t kRemoteEnable[] = { 0x04, 0x00, 0x22, 0x16, 0xFF };
+FLASHMEM int SendRemoteEnable() { return SendRawFrame(kRemoteEnable, sizeof(kRemoteEnable)); }
+
+// True while a master BACKUP/RESTORE/QUERY job owns the bus, or a console '='
+// 259e/251e read (the MOD_XFER client) has a job in flight.
+FLASHMEM bool MasterBusyForChord() {
+  const Bus200eMasterState ms = Bus200eMasterGetState();
+  if (ms == BUS200E_MASTER_FINDING_CARD || ms == BUS200E_MASTER_SENDING ||
+      ms == BUS200E_MASTER_WAIT_ACTIVITY || ms == BUS200E_MASTER_TRANSFERRING) return true;
+  const Bus200eQueryState qs = Bus200eMasterQueryGetState();
+  if (qs == BUS200E_QUERY_SENDING || qs == BUS200E_QUERY_WAITING) return true;
+  return CalRoutinePorts::Cal259JobActive();
+}
+
 static uint32_t loop_rate_hz = 0;
 
 // ---- boot-time POLL_DONE (WPM-less case) ----
