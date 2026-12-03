@@ -161,7 +161,7 @@ constexpr uint32_t kRetrigTicks = 33;   // 2 ms
 enum Mode : uint8_t { MODE_MONO, MODE_POLY4, MODE_POLY2X, MODE_FADERS, MODE_COUNT };
 enum Fn : uint8_t {
   FN_OFF, FN_PITCH, FN_PITCH_NOBEND, FN_GATE, FN_PULSE, FN_PRESSURE, FN_Y,
-  FN_VELOCITY, FN_RELEASE_VEL, FN_FADER, FN_COUNT
+  FN_VELOCITY, FN_RELEASE_VEL, FN_FADER, FN_SLIDE, FN_COUNT
 };
 
 struct Assign { uint8_t fn; uint8_t arg; };
@@ -170,7 +170,7 @@ inline void DefaultLayout(Mode m, Assign out[kOutputs]) {
   for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{FN_OFF, 0};
   switch (m) {
     case MODE_MONO: {
-      static const uint8_t f[kOutputs] = {FN_PITCH, FN_GATE, FN_PRESSURE, FN_Y,
+      static const uint8_t f[kOutputs] = {FN_SLIDE, FN_GATE, FN_PRESSURE, FN_Y,
           FN_VELOCITY, FN_RELEASE_VEL, FN_PULSE, FN_PITCH_NOBEND};
       for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{f[i], 0};
       break;
@@ -202,6 +202,8 @@ struct Settings {
   uint8_t base_note = 24;
   bool scale_1v2 = true;
   uint8_t bend_default = 48;
+  uint8_t pitch_bus = 1;     // Mono: 0 CV, 1 bus A, 2 bus B
+  uint8_t slide_range = 24;  // semitones: 12 / 24 / 48
 };
 
 inline void InitSettings(Settings& s) {
@@ -209,6 +211,8 @@ inline void InitSettings(Settings& s) {
   s.base_note = 24;
   s.scale_1v2 = true;
   s.bend_default = 48;
+  s.pitch_bus = 1;
+  s.slide_range = 24;
   for (uint8_t m = 0; m < MODE_COUNT; ++m) DefaultLayout((Mode)m, s.layout[m]);
 }
 
@@ -222,6 +226,7 @@ class Engine {
     for (uint8_t i = 0; i < kMaxVoices; ++i) v_[i] = Voice();
     mono_has_ = false; mono_ch_ = mono_note_ = mono_vel_ = 0;
     pulse_valid_ = false; pulse_t_ = 0;
+    bus_change_ = false;
   }
 
   uint8_t VoiceCount(const Settings& s) const {
@@ -250,7 +255,14 @@ class Engine {
         if (v_[i].active && v_[i].ch == ch) Release(v_[i], 0);
     }
     if (mode_ == MODE_MONO) {
+      const bool had = mono_has_;
+      const uint8_t pch = mono_ch_, pnote = mono_note_;
       MonoRefresh();
+      // A new sounding note, a legato return, or the sounding note re-struck.
+      if (mono_has_ && ((on && t_.NoteOnCount() != before &&
+                         mono_ch_ == ch && mono_note_ == d1) ||
+                        !had || mono_ch_ != pch || mono_note_ != pnote))
+        bus_change_ = true;
       if (on && t_.NoteOnCount() != before && mono_has_ &&
           mono_ch_ == ch && mono_note_ == d1) {
         pulse_valid_ = true; pulse_t_ = now;
@@ -279,6 +291,22 @@ class Engine {
     for (uint8_t i = 0; i < kMaxVoices; ++i) v_[i] = Voice();
     mono_has_ = false; mono_ch_ = mono_note_ = mono_vel_ = 0;
     pulse_valid_ = false; pulse_t_ = 0;
+    bus_change_ = false;
+  }
+
+  // Mono note for the 200e bus: the sounding note, sent slide_range lower so
+  // the slide CV's standing offset (range x 0.1 V) cancels. -1 until a note
+  // has sounded.
+  int16_t BusNote(const Settings& s) const {
+    if (!mono_has_) return -1;
+    int n = (int)mono_note_ - (int)s.slide_range;
+    return (int16_t)(n < 0 ? 0 : n > 127 ? 127 : n);
+  }
+  // True once after every change of the Mono sounding note.
+  bool TakeBusNoteChange() {
+    const bool c = bus_change_;
+    bus_change_ = false;
+    return c;
   }
 
   // A new manual bend range: applied to every channel the controller has not
@@ -317,6 +345,7 @@ class Engine {
     }
     switch (a.fn) {
       case FN_PITCH: return w.valid ? Pitch(s, w, true) : 0;
+      case FN_SLIDE: return Slide(s, w);
       case FN_PITCH_NOBEND: return w.valid ? Pitch(s, w, false) : 0;
       case FN_GATE: return w.gate ? kFullScale : 0;
       case FN_PULSE: return w.pulse ? kFullScale : 0;
@@ -347,6 +376,24 @@ class Engine {
       const ChanState& c = t_.Chan(w.ch);
       p += (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
     }
+    if (s.scale_1v2) p = p * 6 / 5;
+    if (p < 0) p = 0;
+    if (p > kFullScale) p = kFullScale;
+    return p;
+  }
+
+  // (range + clamp(bend, +/-range)) semitones at the pitch scale; no base
+  // note. With no note it rests at the no-slide level.
+  int32_t Slide(const Settings& s, const View& w) const {
+    const int32_t r = (int32_t)s.slide_range * 128;
+    int32_t b = 0;
+    if (w.valid) {
+      const ChanState& c = t_.Chan(w.ch);
+      b = (int32_t)c.bend * c.range / 64;
+    }
+    if (b < -r) b = -r;
+    if (b > r) b = r;
+    int32_t p = r + b;
     if (s.scale_1v2) p = p * 6 / 5;
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;
@@ -390,7 +437,7 @@ class Engine {
   Mode mode_ = MODE_MONO;
   uint8_t nvoices_ = 1;
   uint32_t seq_ = 0;
-  bool mono_has_ = false, pulse_valid_ = false;
+  bool mono_has_ = false, pulse_valid_ = false, bus_change_ = false;
   uint8_t mono_ch_ = 0, mono_note_ = 0, mono_vel_ = 0;
   uint32_t pulse_t_ = 0;
 };

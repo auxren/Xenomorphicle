@@ -420,9 +420,9 @@ FLASHMEM void SaveAppData() {
 // app's vtable as it was.
 static bool OlderAppDataLayoutReadable(uint16_t app_id, size_t n) {
   if (app_id == TWOCCS("SP")) return ScopeSettingsPayloadLength(n) != 0;
-  // LinnStrument: 73 bytes before the From Linn clock division was added; its
-  // RestoreAppData reads the missing byte as the default.
-  if (app_id == TWOCCS("LS")) return n == 73;
+  // LinnStrument: 73 bytes before the From Linn clock division, 74 before the
+  // bus pitch settings; its RestoreAppData reads the missing bytes as defaults.
+  if (app_id == TWOCCS("LS")) return n == 73 || n == 74;
   return false;
 }
 

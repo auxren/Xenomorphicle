@@ -131,6 +131,8 @@ static void test_cc123_cc120_release_channel() {
 
 // ---- Engine ----
 static Settings mk(Mode m) { Settings s; InitSettings(s); s.mode = m; return s; }
+// Mono with output A back on pitch (the default is slide since the bus change).
+static Settings mkp() { Settings s = mk(MODE_MONO); s.layout[MODE_MONO][0] = Assign{FN_PITCH, 0}; return s; }
 static void test_default_layouts_match_spec() {
   Settings s = mk(MODE_MONO);
   CHECK(s.layout[MODE_MONO][6].fn == FN_PULSE && s.layout[MODE_MONO][6].arg == 0);
@@ -140,7 +142,7 @@ static void test_default_layouts_match_spec() {
 }
 
 static void test_pitch_1v2_scaling() {
-  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x90, 36, 100, 0);
   CHECK(e.Value(s, 0, 0) == 1843);
   s.scale_1v2 = false;
@@ -148,7 +150,7 @@ static void test_pitch_1v2_scaling() {
 }
 
 static void test_pitch_clamps() {
-  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x90, 127, 100, 0);
   CHECK(e.Value(s, 0, 0) == kFullScale);
   e.OnMessage(0x90, 12, 100, 0);
@@ -156,7 +158,7 @@ static void test_pitch_clamps() {
 }
 
 static void test_bend_full_range_48() {
-  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x91, 48, 100, 0);
   e.OnMessage(0xE1, 0x7F, 0x7F, 0);
   int32_t want = (24 + 48) * 128 * 6 / 5, got = e.Value(s, 0, 0);
@@ -164,7 +166,7 @@ static void test_bend_full_range_48() {
 }
 
 static void test_mono_last_note_and_return() {
-  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0xE1, 0x00, 0x60, 0);            // ch1 bend +4096
   e.OnMessage(0x91, 60, 100, 0);
   e.OnMessage(0x92, 64, 100, 1);
@@ -315,7 +317,7 @@ static void test_release_voices_keeps_rpn_range_and_faders() {
 }
 
 static void test_release_voices_drops_pitch_state() {
-  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x90, 36, 100, 0);
   CHECK(e.Value(s, 0, 0) != 0);
   e.ReleaseVoices();
@@ -348,6 +350,87 @@ static void test_engine_set_bend_default() {
   CHECK(e.Track().Chan(2).range == 24);
   CHECK(e.Track().Chan(5).range == 12);
   CHECK(e.Track().Fader(0) == 55);
+}
+
+static Settings mkslide(uint8_t range) {
+  Settings s = mk(MODE_MONO); s.slide_range = range;
+  s.layout[MODE_MONO][0] = Assign{FN_SLIDE, 0};
+  return s;
+}
+
+static void test_slide_values() {
+  Settings s = mkslide(24); Engine e; e.Reset(s);
+  e.OnMessage(0x91, 60, 100, 0);
+  CHECK(e.Value(s, 0, 0) == 3686);                       // centre, 1.2 V/oct
+  // channel range 48, bend half up = +24 st = the slide range
+  e.OnMessage(0xB1, 101, 0, 0); e.OnMessage(0xB1, 100, 0, 0); e.OnMessage(0xB1, 6, 48, 0);
+  e.OnMessage(0xE1, 0x00, 0x60, 0);
+  CHECK(e.Value(s, 0, 0) == 7372);
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);                      // +48 st clips to +24
+  CHECK(e.Value(s, 0, 0) == 7372);
+  e.OnMessage(0xE1, 0x00, 0x00, 0);                      // full down
+  CHECK(e.Value(s, 0, 0) == 0);
+  s.scale_1v2 = false;
+  e.OnMessage(0xE1, 0x00, 0x40, 0);
+  CHECK(e.Value(s, 0, 0) == 3072);                       // no 6/5, no base note
+  Settings s48 = mkslide(48); Engine e48; e48.Reset(s48);
+  e48.OnMessage(0x91, 60, 100, 0);
+  CHECK(e48.Value(s48, 0, 0) == 7372);
+  Settings s12 = mkslide(12); Engine e12; e12.Reset(s12);
+  e12.OnMessage(0x91, 60, 100, 0);
+  CHECK(e12.Value(s12, 0, 0) == 1843);
+  // no note yet: rests at the no-slide level
+  Engine e0; e0.Reset(s);
+  s.scale_1v2 = true;
+  CHECK(e0.Value(s, 0, 0) == 3686);
+}
+
+static void test_bus_note() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  CHECK(e.BusNote(s) == -1);
+  e.OnMessage(0x91, 60, 100, 0);
+  CHECK(e.BusNote(s) == 36);
+  e.OnMessage(0x91, 10, 100, 0);
+  CHECK(e.BusNote(s) == 0);
+  s.slide_range = 48;
+  e.OnMessage(0x91, 60, 100, 0);
+  CHECK(e.BusNote(s) == 12);
+  e.ReleaseVoices();
+  CHECK(e.BusNote(s) == -1);
+}
+
+static void test_bus_note_change_flag() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  CHECK(!e.TakeBusNoteChange());
+  e.OnMessage(0x91, 60, 100, 0);
+  CHECK(e.TakeBusNoteChange());
+  CHECK(!e.TakeBusNoteChange());
+  e.OnMessage(0x92, 64, 100, 1);
+  CHECK(e.TakeBusNoteChange());
+  e.OnMessage(0x82, 64, 0, 2);                           // legato return to 60
+  CHECK(e.TakeBusNoteChange());
+  CHECK(!e.TakeBusNoteChange());
+  e.OnMessage(0x91, 60, 100, 3);                         // same note re-struck
+  CHECK(e.TakeBusNoteChange());
+  e.OnMessage(0x92, 64, 100, 4);
+  e.OnMessage(0x81, 60, 0, 5);                           // release non-sounding
+  e.TakeBusNoteChange();
+  e.OnMessage(0x91, 60, 100, 6);
+  e.TakeBusNoteChange();
+  e.OnMessage(0x82, 64, 0, 7);                           // sounding is 60 still
+  e.TakeBusNoteChange();
+  e.OnMessage(0x81, 60, 0, 8);                           // last note released
+  CHECK(!e.TakeBusNoteChange());
+}
+
+static void test_slide_layouts() {
+  Settings s = mk(MODE_MONO);
+  CHECK(s.layout[MODE_MONO][0].fn == FN_SLIDE);
+  CHECK(s.layout[MODE_POLY4][0].fn == FN_PITCH);
+  CHECK(s.layout[MODE_POLY2X][2].fn == FN_PRESSURE);
+  CHECK(s.layout[MODE_FADERS][0].fn == FN_FADER);
+  CHECK(s.pitch_bus == 1 && s.slide_range == 24);
+  CHECK(FN_SLIDE == FN_FADER + 1 && FN_COUNT == FN_SLIDE + 1);
 }
 
 int main() {
@@ -385,6 +468,10 @@ int main() {
   test_release_voices_drops_pitch_state();
   test_bend_default_spares_rpn_channels();
   test_engine_set_bend_default();
+  test_slide_values();
+  test_bus_note();
+  test_bus_note_change_flag();
+  test_slide_layouts();
   printf("test_linn_engine: %d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;
 }
