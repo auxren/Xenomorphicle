@@ -83,6 +83,21 @@ Xenomorpher — known open
 
 ## 200e app
 
+* **Bus-stuck events during a LinnStrument bus-pitch session (2026-12-03,
+  build adde94ae, uptime ~1300 s).** `b` showed `stuck=4 recovered=0`,
+  `frames dropped=4` (decoded list: 4x `DROPPED arg=3`), and `T` showed
+  `loop_max=121006 us`, `missed=3028`. In that time the app sent 131 bus MIDI
+  frames (note-on and bend centre to the 259e, high-water queue 43), and
+  Oren did the X+Y remote-enable chord once. Not a TX wedge: the `ring=` /
+  `midi_tx=` numbers in the `hw:` line are high-water marks
+  (`PresetBus.cpp:1921`). Open questions: what held BBF for 3 s with no RX
+  (the 259e answering a note? the chord's 0x14/0x16?), why `recovered` stayed
+  0 after each recovery, and whether the 121 ms loop stall is
+  `bus_stuck_recover()`'s bit-bang. Repro: fresh boot, chord, Linn app in
+  Mono with Pitch to = Bus A, play for a few minutes, read `b` every minute.
+  Evidence: `docs/bench-evidence/wedge-20261203-151642.txt`.
+  Fix it on its own branch, not inside the Linn work.
+
 * **Arm and confirm are the same button on one of the two routes.** From the
   module home, A arms and encR commits. Reached through the action row's *Save*
   entry, encR arms *and* encR commits, with only the 350 ms dead window between
