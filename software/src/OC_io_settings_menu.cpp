@@ -35,6 +35,7 @@
 #include "OC_strings.h"
 #include "OC_ui.h"
 #include "OC_io_settings_menu.h"
+#include "apps/CalRoutinePorts.h"
 
 // NOTE The marquee thing is a bit how-ya-doing, and only applies to CV
 // labels since they are potentially long. Since it only scrolls a substring
@@ -49,13 +50,20 @@ namespace OC {
 
 static constexpr size_t kLabelVisibleChars = 10;
 
+// One row past the channel's settings: an action, not a setting. It has no
+// value in IOSettings, so nothing may index the settings with it.
+static constexpr int kRowTune = IO_SETTING_A_TUNING + 1;
+static_assert(kRowTune == IOSettings::kSettingsPerChannel, "the Tune row follows the channel's last setting");
+
 void IOSettingsMenu::Edit(AppBase *app)
 {
+  tune_.Close();
+  tune_busy_ = false;
   io_settings_ = &app->mutable_io_settings();
   io_config_.Reset();
   app->GetIOConfig(io_config_);
 
-  cursor_.Init(IO_SETTING_CV1_GAIN, IO_SETTING_A_TUNING);
+  cursor_.Init(IO_SETTING_CV1_GAIN, kRowTune);
   cursor_.set_editing(false);
 
   selected_channel_ = -1;
@@ -65,12 +73,35 @@ void IOSettingsMenu::Edit(AppBase *app)
 
 void IOSettingsMenu::Close()
 {
+  // A run in progress is abandoned: its output and the counter go back.
+  tune_.Close();
+  tune_busy_ = false;
   io_settings_ = nullptr;
 }
 
 void IOSettingsMenu::Update()
 {
   marquee_.Update();
+  if (tune_.active())
+    tune_.Loop(millis());
+}
+
+// The Tune screen names panel outputs; this menu's channel k is the physical
+// DAC channel k (IO::Write indexes values, settings and the autotune tables by
+// DAC_CHANNEL_x, OC_io.cpp IOFrameToChannel), so find the panel output whose
+// physical channel is k. Tune then writes the very table the Tuning row above
+// reads (autotune_calibration_data.channels[k]). The 1.2 V/oct default is the
+// Buchla scale; the screen lets the user change it.
+FLASHMEM void IOSettingsMenu::OpenTune()
+{
+  int label = selected_channel_;
+  for (int l = 0; l < DAC_CHANNEL_COUNT; ++l) {
+    if (CalRoutinePorts::PanelOutPhys(l) == selected_channel_) {
+      label = l;
+      break;
+    }
+  }
+  tune_busy_ = !tune_.Open(static_cast<uint8_t>(label), OscTune::Scale::V1_2);
 }
 
 void IOSettingsMenu::Draw() const
@@ -80,6 +111,11 @@ void IOSettingsMenu::Draw() const
 #else
   using TitleBar = menu::QuadTitleBar;
 #endif
+  if (tune_.active()) {
+    tune_.Draw();
+    return;
+  }
+
   auto channel = selected_channel_;
 
   TitleBar::Draw(io_settings_->status_mask());
@@ -95,7 +131,17 @@ void IOSettingsMenu::Draw() const
   menu::SettingsListItem list_item;
 
   while (settings_list.available()) {
-    const IO_SETTING setting = static_cast<IO_SETTING>(settings_list.Next(list_item));
+    const int row = settings_list.Next(list_item);
+    if (kRowTune == row) {
+      list_item.DrawCharName("Tune (IN L)");
+      if (tune_busy_) {
+        graphics.setPrintPos(list_item.endx, list_item.y + menu::kTextDy);
+        graphics.print_right("Busy");
+      }
+      list_item.DrawCustom();
+      continue;
+    }
+    const IO_SETTING setting = static_cast<IO_SETTING>(row);
     const int value = io_settings_->get_value(IOSettings::channel_setting(setting, channel));
     const auto &attr = IOSettings::value_attributes(IOSettings::channel_setting(setting, channel));
 
@@ -184,13 +230,29 @@ void IOSettingsMenu::SetChannel(int channel)
 
     // IO_SETTING_A_TUNING = handled in Draw
 
-    marquee_.Init(labels_[cursor_.cursor_pos()] + 4);
+    if (cursor_.cursor_pos() < IOSettings::kSettingsPerChannel)
+      marquee_.Init(labels_[cursor_.cursor_pos()] + 4);
   }
 }
 
 UiMode IOSettingsMenu::DispatchEvent(const UI::Event &event)
 {
   UiMode ui_mode = UI_MODE_MENU;
+  if (tune_.active()) {
+    // L (back/stop), R and both encoders are the screen's. Any other press
+    // leaves the menu as it always has, and Close() takes the screen with it.
+    if (UI::EVENT_ENCODER == event.type) {
+      tune_.HandleEncoder(event);
+      return ui_mode;
+    }
+    if (CONTROL_BUTTON_L == event.control || CONTROL_BUTTON_R == event.control) {
+      tune_.HandleButton(event);
+      return ui_mode;
+    }
+  }
+  if (UI::EVENT_ENCODER == event.type)
+    tune_busy_ = false;
+
   if (UI::EVENT_BUTTON_PRESS == event.type) {
     switch (event.control) {
       case CONTROL_BUTTON_UP:
@@ -212,6 +274,9 @@ UiMode IOSettingsMenu::DispatchEvent(const UI::Event &event)
           if (OUTPUT_MODE_PITCH == io_config_.outputs[selected_channel_].mode &&
               autotune_available())
             toggle_editing = true;
+        break;
+        case kRowTune:
+          OpenTune();
         break;
         default:
           toggle_editing = true;

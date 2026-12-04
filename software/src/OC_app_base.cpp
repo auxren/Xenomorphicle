@@ -581,6 +581,9 @@ void AppBase::DispatchAppEvent(AppEvent app_event)
     break;
     case APP_EVENT_SUSPEND:
     open_ = false;
+    // Resume would close it anyway; closing here also ends a Tune run the menu
+    // hosts, so no output stays held while the app is away.
+    io_settings_menu.Close();
     break;
     default:
     break;

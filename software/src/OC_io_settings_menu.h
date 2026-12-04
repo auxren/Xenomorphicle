@@ -30,6 +30,7 @@
 #include "OC_menus.h"
 #include "OC_ui.h"
 #include "OC_visualfx.h"
+#include "OscTuneScreen.h"
 
 namespace OC {
 
@@ -39,12 +40,16 @@ class IOSettingsMenu {
 public:
 
   void Edit(AppBase *app);
+  // Every way out of the menu comes through here (its own exit presses, the
+  // app's suspend and resume, a re-open), so a Tune run never outlives it.
   void Close();
 
   inline bool active() const {
     return io_settings_ != nullptr;
   }
 
+  // Loop context, every main-loop pass while the menu is open (DispatchLoop):
+  // drives a Tune run.
   void Update();
 
   void Draw() const;
@@ -62,8 +67,14 @@ private:
   // Cached labels
   char labels_[IOSettings::kSettingsPerChannel][kMaxIOLabelLength + 1];
 
+  // The oscillator Tune screen, opened from the "Tune (IN L)" row. While it is
+  // active it draws and takes L/R and both encoders in place of the menu.
+  OscTuneScreen tune_;
+  bool tune_busy_ = false;  // Open was refused: the counter is taken
+
   bool autotune_available() const;
   void SetChannel(int channel);
+  void OpenTune();
 };
 
 } // namespace OC
