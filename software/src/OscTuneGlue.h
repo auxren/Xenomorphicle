@@ -14,9 +14,30 @@ namespace OscTuneGlue {
 
 // A counter result is a reading when it is OK and steadier than this (1 sigma).
 constexpr double kMaxSigmaCents = 2.0;
-// No new counter result this long after the settle: taken as "no signal", so a
-// counter that publishes nothing cannot hang the run.
+// No new counter result this long after the last one (or the settle): taken as
+// "no signal", so a counter that publishes nothing cannot hang the run. The
+// longest gate used is SLOW, 1 s (ScopeFreqService.h), so 3 s is three gates.
 constexpr uint32_t kReadTimeoutMs = 3000;
+// A reading is the average of kWindow consecutive OK counter results (4 is the
+// fewest that give a spread worth testing and still cost only 0.4 s at the FAST
+// gate); the window slides over up to kMaxResults results (kWindow more than
+// the first window) before the point is given up as unstable.
+constexpr int kWindow = 4;
+constexpr int kMaxResults = 8;
+// The window is accepted when max-min of its results is within this. The
+// counter's own limit is 2 cents (1 sigma, kMaxSigmaCents); the oscillator's
+// real stability on a settled point is well under a cent, and the state
+// machine converges to 1 cent (OscTune::kTolCents), so a 2 cent spread keeps
+// the mean's error under the convergence tolerance while a still-drifting
+// oscillator (tens of cents) fails.
+constexpr double kMaxSpreadCents = 2.0;
+// A point's whole budget from the end of the settle: the straddle result and
+// kMaxResults results at the SLOW gate (1 s each) is 9 s, plus margin.
+constexpr uint32_t kPointTimeoutMs = 12000;
+// Below this the FAST gate (0.1 s, ScopeFreqService.h) holds fewer than six
+// cycles, too coarse for the counter's sigma limit; the SLOW gate (1 s) then
+// holds at least 60. IN L cannot count below 10 Hz at all (max_period 4800).
+constexpr double kSlowBelowHz = 60.0;
 // The spacing of the DAC table's points on the Xenomorpher: point k is k x 1.2 V
 // (CalRoutineMath.h kNodeMv; the calibration record's octave_mv). Handed to the
 // run and used for the voltages in the texts.
@@ -29,7 +50,7 @@ inline OscTune::Reading ToReading(const ScopeFreq::Result &r) {
   return OscTune::Reading{ok, ok ? r.hz : 0.0};
 }
 
-// When to hand the run a reading. After the held code changes (Restart), nothing
+// When to take a counter result at all. After the held code changes (Restart), nothing
 // is taken for OscTune::kSettleMs, and the counter's sequence number is noted at
 // that moment. A result describes the gate BEFORE its publication, so the first
 // result newer than that one is dropped as well: its gate, whatever its length,
@@ -43,14 +64,22 @@ class Pacer {
   enum class Take : uint8_t { WAIT, READING, TIMEOUT };
 
   void Restart(uint32_t now_ms) { t_code_ = now_ms; settled_ = false; skip_ = true; }
+  // A reading (or a timeout) was handed to the run: the next one at the same
+  // code starts its own budget. No settle, no skip.
+  void Delivered(uint32_t now_ms) { t_wait_ = now_ms; t_pt_ = now_ms; }
 
   // have/seq: ScopeFreqSvc::Read()'s return and the result's seq.
   Take Step(uint32_t now_ms, bool have, uint32_t seq) {
     if (!settled_) {
       if (now_ms - t_code_ < (uint32_t)OscTune::kSettleMs) return Take::WAIT;
       settled_ = true;
-      have_base_ = have; base_seq_ = seq; t_wait_ = now_ms;
+      have_base_ = have; base_seq_ = seq; t_wait_ = now_ms; t_pt_ = now_ms;
       return Take::WAIT;
+    }
+    // The point's budget holds even while results keep arriving.
+    if (now_ms - t_pt_ >= kPointTimeoutMs) {
+      if (have) { have_base_ = true; base_seq_ = seq; }
+      t_wait_ = now_ms; t_pt_ = now_ms; return Take::TIMEOUT;
     }
     if (have && (!have_base_ || seq != base_seq_)) {
       have_base_ = true; base_seq_ = seq; t_wait_ = now_ms;
@@ -62,8 +91,70 @@ class Pacer {
   }
 
  private:
-  uint32_t t_code_ = 0, t_wait_ = 0, base_seq_ = 0;
+  uint32_t t_code_ = 0, t_wait_ = 0, t_pt_ = 0, base_seq_ = 0;
   bool settled_ = false, have_base_ = false, skip_ = true;
+};
+
+// Which gate to measure with: SLOW while the last good frequency is unknown or
+// below kSlowBelowHz. The scan climbs from the lowest point, so the lowest
+// frequency is measured with SLOW from the start.
+inline bool WantSlowGate(bool have_hz, double last_hz) {
+  return !have_hz || last_hz < kSlowBelowHz;
+}
+
+// 2^d for |d| < 0.01 octave (a window spread is at most a few cents): the
+// series to the fourth term is good to 1e-12 there, without libm's exp2.
+inline double Exp2Small(double d) {
+  const double x = d * 0.69314718055994531;
+  return 1.0 + x * (1.0 + x * (1.0 / 2 + x * (1.0 / 6 + x * (1.0 / 24))));
+}
+
+// Turns a stream of counter results into one Reading: the mean of kWindow
+// consecutive OK results (mean taken in the log domain) when their spread is
+// within kMaxSpreadCents. A result that is not OK breaks the run of OK ones; the
+// window then starts again. After kMaxResults results, or three results in a
+// row that are not OK (nothing to wait for: silence), the point is given up.
+class Averager {
+ public:
+  enum class Out : uint8_t { MORE, READING, BAD };
+
+  void Reset() { n_ = 0; total_ = 0; bad_run_ = 0; }
+
+  Out Add(const ScopeFreq::Result &r) {
+    ++total_;
+    const OscTune::Reading rd = ToReading(r);
+    if (!rd.ok || !(rd.hz > 0)) {
+      n_ = 0;
+      if (++bad_run_ >= 3) return Fail();
+    } else {
+      bad_run_ = 0;
+      if (n_ == kWindow) { for (int i = 1; i < kWindow; ++i) hz_[i - 1] = hz_[i]; n_ = kWindow - 1; }
+      hz_[n_++] = rd.hz;
+      if (n_ == kWindow) {
+        double lo = hz_[0], hi = hz_[0], ref = hz_[0], sum = 0;
+        for (int i = 0; i < kWindow; ++i) {
+          if (hz_[i] < lo) lo = hz_[i];
+          if (hz_[i] > hi) hi = hz_[i];
+        }
+        if (ScopeFreq::kCentsPerOctave * ScopeFreq::Log2(hi / lo) <= kMaxSpreadCents) {
+          for (int i = 0; i < kWindow; ++i) sum += ScopeFreq::Log2(hz_[i] / ref);
+          mean_ = OscTune::Reading{true, ref * Exp2Small(sum / kWindow)};
+          Reset();
+          return Out::READING;
+        }
+      }
+    }
+    return total_ >= kMaxResults ? Fail() : Out::MORE;
+  }
+
+  // Valid after Add() returned READING (ok) or BAD (not ok).
+  const OscTune::Reading &reading() const { return mean_; }
+
+ private:
+  Out Fail() { mean_ = OscTune::Reading{false, 0.0}; Reset(); return Out::BAD; }
+  double hz_[kWindow] = {};
+  OscTune::Reading mean_ = {false, 0.0};
+  int n_ = 0, total_ = 0, bad_run_ = 0;
 };
 
 inline char OutLetter(int label) {
