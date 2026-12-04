@@ -32,6 +32,8 @@
 #include "OC_app_switcher.h"
 #include "OC_global_settings.h"
 #include "ScopeSettings.h"
+#include "TuneStore.h"
+#include "TuneScale.h"
 #include "util/util_misc.h"
 #include "util/util_settings.h"
 #include "util/util_integer_sequences.h"
@@ -263,21 +265,14 @@ void BuildGlobalSettingsValues() {
   }
 #endif
 
-  // Auto Calibration Data
-  /*
-  for (size_t i = 0; i < DAC_CHANNEL_COUNT; ++i) {
-    data = 0;
-    PhzConfig::setValue(AUTOCAL_KEY | (0xff - i), auto_calibration_data[i].use_auto_calibration_);
-
-    for (size_t oct = 0; oct < OCTAVES + 1; ++oct) {
-      Pack(data, PackLocation{(oct & 0x3) * 16, 16}, auto_calibration_data[i].auto_calibrated_octaves[oct]);
-      if ((oct & 0x3) == 0x3) {
-        PhzConfig::setValue(AUTOCAL_KEY | (i << 4) | (oct >> 2), data);
-        data = 0;
-      }
-    }
+  // Oscillator Tune: per-output autotune table plus its scale
+  for (size_t ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
+    const auto &t = global_settings.autotune_calibration_data.channels[ch];
+    TuneStore::Words w = TuneStore::Pack(t.valid, autotune_scale[ch], t.calibrated_octaves);
+    PhzConfig::setValue(AUTOCAL_KEY | (0xff - ch), w.meta);
+    for (size_t k = 0; k < 3; ++k)
+      PhzConfig::setValue(AUTOCAL_KEY | (ch << 4) | k, w.pts[k]);
   }
-  */
 }
 #endif // __IMXRT1062__
 
@@ -577,6 +572,25 @@ void RestoreGlobalSettingsFromConfig(uint8_t scala_loaded_mask) {
       uint16_t ids[OC::AppFolders::kMaxApps];
       const size_t n = RosterIds(ids);
       OC::AppFolders::ApplyStored(app_folders, w0, w1, have_stamp, stamp, ids, n);
+    }
+  }
+
+  // Oscillator Tune tables. Absent or unreadable keys leave the channel
+  // Reset with scale 0; nothing else (calibration, input curves) is touched.
+  for (size_t ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
+    auto &t = global_settings.autotune_calibration_data.channels[ch];
+    t.Reset();
+    autotune_scale[ch] = 0;
+    TuneStore::Words w = {0, {0, 0, 0}};
+    bool have = PhzConfig::getValue(AUTOCAL_KEY | (0xff - ch), w.meta);
+    for (size_t k = 0; have && k < 3; ++k)
+      have = PhzConfig::getValue(AUTOCAL_KEY | (ch << 4) | k, w.pts[k]);
+    uint16_t pts[TuneStore::kPoints];
+    bool valid = false;
+    uint8_t scale = 0;
+    if (have && TuneStore::Unpack(w, &valid, &scale, pts) && valid) {
+      t.CopyFrom(pts);
+      autotune_scale[ch] = scale;
     }
   }
 
