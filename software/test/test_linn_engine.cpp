@@ -157,16 +157,29 @@ static void test_pitch_clamps() {
   CHECK(e.Value(s, 0, 0) == 0);
 }
 
-// Pitch carries the note only (Oren 2026-12-03): bend has its own output.
-static void test_pitch_ignores_bend() {
+// Pitch is note + the note's own bend, like every MPE MIDI-to-CV converter
+// (Oren 2026-12-04, restoring slides after the note-only trial).
+static void test_pitch_includes_bend() {
   Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x91, 48, 100, 0);
   e.OnMessage(0xE1, 0x7F, 0x7F, 0);
-  CHECK(e.Value(s, 0, 0) == 24 * 128 * 6 / 5);
+  int32_t want = (24 + 48) * 128 * 6 / 5, got = e.Value(s, 0, 0);
+  CHECK(got >= want - 2 && got <= want + 2);
   s.mode = MODE_POLY4; Engine p; p.Reset(s);          // every mode
   p.OnMessage(0x91, 48, 100, 0);
   p.OnMessage(0xE1, 0x7F, 0x7F, 0);
-  CHECK(p.Value(s, 0, 0) == 24 * 128 * 6 / 5);
+  got = p.Value(s, 0, 0);
+  CHECK(got >= want - 2 && got <= want + 2);
+}
+
+// Note: the pitch without bend, an optional function on any output.
+static void test_note_output_ignores_bend() {
+  Settings s = mkp(); Engine e; e.Reset(s);
+  s.layout[MODE_MONO][5] = Assign{FN_NOTE, 0};
+  CHECK(e.Value(s, 5, 0) == 0);                       // no note yet
+  e.OnMessage(0x91, 48, 100, 0);
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);
+  CHECK(e.Value(s, 5, 0) == 24 * 128 * 6 / 5);
 }
 
 // Bend: rests at mid-scale (5 V), moves at the pitch scale, clamps to 0..10 V.
@@ -189,7 +202,7 @@ static void test_bend_output() {
   CHECK(dn >= 0 && dn < mid - 7360);
   e.OnMessage(0xE1, 0x00, 0x40, 0);
   CHECK(e.Value(s, 7, 0) == mid);                      // centre
-  CHECK(e.Value(s, 0, 0) == 36 * 128 * 6 / 5);         // A: the note, no bend
+  CHECK(e.Value(s, 0, 0) == 36 * 128 * 6 / 5);         // A: note + centred bend
 }
 
 static void test_mono_last_note_and_return() {
@@ -201,7 +214,7 @@ static void test_mono_last_note_and_return() {
   int32_t p64 = e.Value(s, 0, 2);
   e.OnMessage(0x82, 64, 0, 3);
   CHECK(e.Value(s, 1, 4) == kFullScale);
-  int32_t want = (60 - 24) * 128 * 6 / 5;          // the note only, no bend
+  int32_t want = ((60 - 24) * 128 + 4096 * 48 / 64) * 6 / 5;   // note + bend
   CHECK(e.Value(s, 0, 4) == want);
   CHECK(p64 != e.Value(s, 0, 4));
   CHECK(e.Value(s, 7, 4) == kFullScale / 2 + 4096 * 48 / 64 * 6 / 5);  // bend on H
@@ -301,7 +314,7 @@ static void test_single_channel_input_plays_poly() {
   for (uint8_t v = 0; v < 3; ++v) s.layout[MODE_POLY4][v * 2 + 1] = Assign{FN_BEND, v};
   e.OnMessage(0xE0, 0x00, 0x60, 0);                      // the shared channel's bend
   for (int i = 0; i < 3; ++i) {
-    CHECK(e.Value(s, i * 2, 500) == b[i]);               // pitch: note only
+    CHECK(e.Value(s, i * 2, 500) > b[i]);                // pitch follows the bend
     CHECK(e.Value(s, i * 2 + 1, 500) > kFullScale / 2);  // each voice's bend output
   }
 }
@@ -423,9 +436,10 @@ static void test_layouts() {
   CHECK(s.layout[MODE_POLY2X][2].fn == FN_PRESSURE);
   CHECK(s.layout[MODE_FADERS][0].fn == FN_FADER);
   CHECK(s.pitch_bus == 0);
-  // stored codes keep their meaning: 2 (old "pitch nobend") is now Bend,
-  // 10 (old slide) is retired and loads as Pitch
-  CHECK(FN_BEND == 2 && FN_COUNT == FN_FADER + 1 && kFnLegacySlide == 10);
+  // stored codes keep their meaning: 2 is Bend, 10 (old slide) is retired
+  // and loads as Pitch, Note is 11 so a stored Note never migrates
+  CHECK(FN_BEND == 2 && kFnLegacySlide == 10 && FN_NOTE == 11 && FN_COUNT == 12);
+  CHECK(FN_FADER == 9);
 }
 
 static void test_migrate_legacy_slide() {
@@ -502,7 +516,8 @@ int main() {
   test_default_layouts_match_spec();
   test_pitch_1v2_scaling();
   test_pitch_clamps();
-  test_pitch_ignores_bend();
+  test_pitch_includes_bend();
+  test_note_output_ignores_bend();
   test_mono_last_note_and_return();
   test_mono_pulse_only_on_new_note();
   test_poly4_allocates_distinct_voices();

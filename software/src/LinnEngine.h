@@ -181,16 +181,17 @@ constexpr uint32_t kPulseTicks = 167;   // 10 ms at 16.667 kHz
 constexpr uint32_t kRetrigTicks = 33;   // 2 ms
 
 enum Mode : uint8_t { MODE_MONO, MODE_POLY4, MODE_POLY2X, MODE_FADERS, MODE_COUNT };
-// Pitch carries the note only; pitch bend has its own output (Oren,
-// 2026-12-03: bend must never ride in a pitch CV or on the 200e bus).
-// The numbers are stored in presets: 2 was "pitch without bend" and is now
-// Bend (the old Mono default on H, so stored layouts move to the new map),
-// and 10 was the bus-era Slide, retired: it loads as Pitch.
+// Pitch is the note plus that note's own bend, summed into one CV, like every
+// MPE MIDI-to-CV converter (Oren 2026-12-04, after a note-only trial made
+// slides unplayable). Note (pitch without bend) and Bend are extra functions
+// any output can carry. The numbers are stored in presets: 2 is Bend (the
+// Mono default on H), 10 was the bus-era Slide and loads as Pitch, and Note is
+// 11 so a stored Note is never mistaken for the old Slide.
 enum Fn : uint8_t {
   FN_OFF, FN_PITCH, FN_BEND, FN_GATE, FN_PULSE, FN_PRESSURE, FN_Y,
-  FN_VELOCITY, FN_RELEASE_VEL, FN_FADER, FN_COUNT
+  FN_VELOCITY, FN_RELEASE_VEL, FN_FADER, FN_RESERVED_10, FN_NOTE, FN_COUNT
 };
-constexpr uint8_t kFnLegacySlide = 10;
+constexpr uint8_t kFnLegacySlide = FN_RESERVED_10;
 
 struct Assign { uint8_t fn; uint8_t arg; };
 
@@ -385,7 +386,8 @@ class Engine {
       w.pulse = v.used && (uint32_t)(now - v.start_t) < kPulseTicks;
     }
     switch (a.fn) {
-      case FN_PITCH: return w.valid ? Pitch(s, w) : 0;
+      case FN_PITCH: return w.valid ? Pitch(s, w, true) : 0;
+      case FN_NOTE: return w.valid ? Pitch(s, w, false) : 0;
       case FN_BEND: return Bend(s, w);
       case FN_GATE: return w.gate ? kFullScale : 0;
       case FN_PULSE: return w.pulse ? kFullScale : 0;
@@ -410,8 +412,12 @@ class Engine {
 
   static int32_t Scale7(uint8_t v) { return (int32_t)v * kFullScale / 127; }
 
-  int32_t Pitch(const Settings& s, const View& w) const {
+  int32_t Pitch(const Settings& s, const View& w, bool bend) const {
     int32_t p = ((int32_t)w.note - (int32_t)s.base_note) * 128;
+    if (bend) {
+      const ChanState& c = t_.Chan(w.ch);
+      p += (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
+    }
     if (s.scale_1v2) p = p * 6 / 5;
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;

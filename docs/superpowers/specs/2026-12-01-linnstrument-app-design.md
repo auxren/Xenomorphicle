@@ -220,3 +220,21 @@ the bus. bend is its own cv out." This replaces the slide scheme above.
   as Pitch. The stored slide byte is kept for size compatibility and ignored.
 - Calls (Claude's): H for bend; 5 V rest; pitch-scale bend. Poly 4 uses all
   eight outputs for pitch and gate, so bend there means giving up an output.
+
+## Amendment 2026-12-04: pitch = note + bend again; CV only (Oren)
+
+The note-only trial made slides unplayable. Research
+(docs/bench-evidence/ links in the session; Multiphonics CV-3, Polyend Poly 2,
+Roger Linn support) found that every MPE MIDI-to-CV converter sums the note
+and its per-note bend into one pitch CV, offering note-only and bend-only as
+extra outputs. So:
+
+- **Pitch** (function 1) = note + that note's bend, every mode.
+- **Note** (function 11, new) = pitch without bend; **Bend** (function 2)
+  stays, rests at 5 V, pitch-scaled. Mono H keeps Bend by default.
+  Function 10 stays reserved (old Slide, loads as Pitch, never offered).
+- **No bus**: the app sends nothing on the 200e bus and the "Pitch to"
+  setting is gone (stored value ignored). Cut bus frames scramble the
+  259e's preset bank until its firmware is fixed (259e-byte4-fault.md).
+- LinnStrument settings to recommend: Channel Per Note, bend range 48,
+  Quantize on, Quantize Hold off, pitch reset on release.

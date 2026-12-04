@@ -299,13 +299,10 @@ void AppLinnStrument::Controller() {
 
   DrainRx(now);
 
-  // Mono note to the 200e bus: note-on frames only, never bend (bend has its
-  // own CV output). The flag is taken in every case so it cannot go stale
-  // across a setting change.
-  if (engine_.TakeBusNoteChange() && settings_.mode == linn::MODE_MONO && settings_.pitch_bus) {
-    const int16_t n = engine_.BusNote(settings_);
-    if (n >= 0) OC::PresetBus::QueueMidiTx(0x90, settings_.pitch_bus, (uint8_t)n, 100);
-  }
+  // Pitch goes to the CV outputs only (Oren 2026-12-04). The app sends
+  // nothing on the 200e bus: cut bus frames scramble a 259e's preset bank
+  // (docs/bench-evidence/259e-byte4-fault.md) until its firmware is fixed.
+  engine_.TakeBusNoteChange();
 
   // Leaving From Buchla mid-run: go idle so the next run starts with a Start
   // (Loop() sends the Stop for the run that was cut off).
@@ -511,7 +508,7 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
   // byte fails the tag test.
   if (sb.available()) {
     const uint8_t b = sb.Read<uint8_t>();
-    if ((b & 0xF0) == LinnAppNS::kPitchBusTag && (b & 0x0F) <= 2) s.pitch_bus = b & 0x0F;
+    (void)b;   // the stored pitch_bus is ignored: pitch is CV only
   }
   if (sb.available()) {
     const uint8_t b = sb.Read<uint8_t>();
@@ -557,12 +554,13 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
 namespace LinnAppNS {
 constexpr uint8_t kPages = 5;
 constexpr uint32_t kPanicShowMs = 1000;
+// Index 10 is the retired Slide (loads as Pitch; the editor skips it).
 static const char* const fn_codes[linn::FN_COUNT] = {
-  "OFF", "PIT", "BND", "GAT", "PLS", "PRS", "Y", "VEL", "RLV", "FAD"
+  "OFF", "PIT", "BND", "GAT", "PLS", "PRS", "Y", "VEL", "RLV", "FAD", "---", "NOT"
 };
 static const char* const fn_names[linn::FN_COUNT] = {
   "Off", "Pitch", "Bend", "Gate", "Pulse", "Pressure", "Slide Y",
-  "Velocity", "Release vel", "Fader"
+  "Velocity", "Release vel", "Fader", "---", "Note"
 };
 static const char* const note_names[12] = {
   "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
@@ -617,7 +615,7 @@ FLASHMEM bool AppLinnStrument::ArgEditable(uint8_t o) const {
 FLASHMEM uint8_t AppLinnStrument::RowCount() const {
   switch (page_) {
     case 1: return linn::kOutputs;
-    case 2: return 5;
+    case 2: return 4;
     case 3: return clock_.mode == linn::CLOCK_OFF ? 1
                  : clock_.mode == linn::CLOCK_FROM_LINN ? 4 : 3;
     default: return 0;
@@ -716,11 +714,10 @@ FLASHMEM void AppLinnStrument::DrawOutputs() const {
 FLASHMEM void AppLinnStrument::DrawSettings() const {
   Chrome("SETTINGS", nullptr);
   char b[20];
-  // Five rows, all visible.
-  for (int r = 0; r < 5; ++r) {
+  // Four rows, all visible.
+  for (int r = 0; r < 4; ++r) {
     const int y = 13 + 8 * r;
-    static const char* const labels[5] = {"Mode", "Pitch scale", "Base note", "Bend range",
-                                          "Pitch to"};
+    static const char* const labels[4] = {"Mode", "Pitch scale", "Base note", "Bend range"};
     graphics.setPrintPos(2, y);
     graphics.print(labels[r]);
     switch (r) {
@@ -731,13 +728,7 @@ FLASHMEM void AppLinnStrument::DrawSettings() const {
         snprintf(b, sizeof b, "%s%d (%d)", LinnAppNS::note_names[n % 12], n / 12 - 1, n);
         break;
       }
-      case 3: snprintf(b, sizeof b, "%d semi", (int)settings_.bend_default); break;
-      default:
-        if (settings_.pitch_bus == 0) snprintf(b, sizeof b, "CV");
-        else if (!OC::PresetBus::Enabled())
-          snprintf(b, sizeof b, "%c bus off", 'A' + settings_.pitch_bus - 1);
-        else snprintf(b, sizeof b, "Bus %c", 'A' + settings_.pitch_bus - 1);
-        break;
+      default: snprintf(b, sizeof b, "%d semi", (int)settings_.bend_default); break;
     }
     graphics.setPrintPos(72, y);
     graphics.print(b);
@@ -746,12 +737,7 @@ FLASHMEM void AppLinnStrument::DrawSettings() const {
       else graphics.invertRect(1, y - 1, 70, 9);
     }
   }
-  if (cursor_[2] == 4 && settings_.pitch_bus) {
-    graphics.setPrintPos(2, 55);
-    graphics.print("All modules hear bus");
-  } else {
-    Footer(editing_ ? "R DONE" : "R EDIT");
-  }
+  Footer(editing_ ? "R DONE" : "R EDIT");
 }
 
 FLASHMEM void AppLinnStrument::DrawClock() const {
@@ -802,7 +788,7 @@ FLASHMEM void AppLinnStrument::DrawHelp() const {
   Chrome("HELP", nullptr);
   static const char* const lines[5] = {
     "iPad app: route", "Virtual LinnStrument", "-> Xenomorpher", "(MidiFire/AUM)",
-    "Mono: bend on out H"
+    "A note+bend, H bend"
   };
   for (uint8_t i = 0; i < 5; ++i) {
     graphics.setPrintPos(2, 13 + 8 * i);
@@ -879,7 +865,9 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       if (settings_.mode == linn::MODE_FADERS) {
         a.fn = dir > 0 ? linn::FN_FADER : linn::FN_OFF;
       } else {
-        a.fn = (uint8_t)clampi((int)a.fn + dir, 0, linn::FN_COUNT - 1);
+        int f = clampi((int)a.fn + dir, 0, linn::FN_COUNT - 1);
+        if (f == linn::kFnLegacySlide) f += dir > 0 ? 1 : -1;   // never offer it
+        a.fn = (uint8_t)f;
       }
       const uint8_t lim = ArgLimit(a.fn);
       if (a.arg >= lim) a.arg = lim - 1;
@@ -895,20 +883,10 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       }
       case 1: settings_.scale_1v2 = !settings_.scale_1v2; break;
       case 2: settings_.base_note = (uint8_t)clampi((int)settings_.base_note + dir * mag, 0, 127); break;
-      case 3: {
+      default: {
         const int b = clampi((int)settings_.bend_default + dir, 1, 96);
         // Channels whose range the controller sent (RPN 0 / MCM) keep it.
         if (b != (int)settings_.bend_default) { settings_.bend_default = (uint8_t)b; bend_changed_ = true; }
-        break;
-      }
-      case 4: {
-        // Shown as CV, Bus A, Bus B; stored 0, 1, 2. CV is the default:
-        // bus frames go to general call, so every module on the bus gets them.
-        static const uint8_t order[3] = {0, 1, 2};
-        int i = 0;
-        while (i < 2 && order[i] != settings_.pitch_bus) ++i;
-        const uint8_t nb = order[clampi(i + dir, 0, 2)];
-        if (nb != settings_.pitch_bus) linn::SetPitchTo(settings_, nb);
         break;
       }
     }
