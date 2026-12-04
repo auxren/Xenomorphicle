@@ -93,7 +93,6 @@ private:
   volatile bool reset_engine_ = true; // engine_.Reset(settings_) next tick
   volatile bool release_ = false;     // drop voices + clock state, keep ranges
   volatile bool bend_changed_ = false;// apply settings_.bend_default
-  volatile bool bus_centre_ = false;  // send one bend centre to the pitch bus
   // ISR-side copies, so a UI edit is applied in the ISR.
   uint8_t last_div_ = 0xFF, last_linn_div_ = 0xFF;
   bool was_buchla_ = false;
@@ -156,7 +155,6 @@ FLASHMEM void AppLinnStrument::ForceScaling() {
 
 // Full reset: mode change, a restore, Init. Forgets received bend ranges.
 FLASHMEM void AppLinnStrument::RequestReset() {
-  bus_centre_ = true;
   reset_engine_ = true;
   silence_ = true;
 }
@@ -164,7 +162,6 @@ FLASHMEM void AppLinnStrument::RequestReset() {
 // Panic, resume, a controller unplugged: every note and the clock levels drop;
 // what the controller told us about itself (bend ranges, faders) stays.
 FLASHMEM void AppLinnStrument::RequestRelease() {
-  bus_centre_ = true;
   release_ = true;
   silence_ = true;
 }
@@ -283,12 +280,6 @@ void AppLinnStrument::Controller() {
     bend_changed_ = false;
     engine_.SetBendDefault(settings_.bend_default);
   }
-  if (bus_centre_) {
-    bus_centre_ = false;
-    // A stale bend from elsewhere must not offset the 259e.
-    if (settings_.pitch_bus && settings_.mode == linn::MODE_MONO)
-      OC::PresetBus::QueueMidiTx(0xE0, settings_.pitch_bus, 0x00, 0x40);
-  }
   if (silence_) {
     silence_ = false;
     engine_.AllNotesOff();
@@ -308,8 +299,9 @@ void AppLinnStrument::Controller() {
 
   DrainRx(now);
 
-  // Mono note to the 200e bus; the flag is taken in every case so it cannot
-  // go stale across a setting change.
+  // Mono note to the 200e bus: note-on frames only, never bend (bend has its
+  // own CV output). The flag is taken in every case so it cannot go stale
+  // across a setting change.
   if (engine_.TakeBusNoteChange() && settings_.mode == linn::MODE_MONO && settings_.pitch_bus) {
     const int16_t n = engine_.BusNote(settings_);
     if (n >= 0) OC::PresetBus::QueueMidiTx(0x90, settings_.pitch_bus, (uint8_t)n, 100);
@@ -526,6 +518,7 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
     if ((b & 0xF0) == LinnAppNS::kSlideTag && (b & 0x0F) <= 2)
       s.slide_range = (b & 0x0F) == 0 ? 12 : (b & 0x0F) == 2 ? 48 : 24;
   }
+  linn::MigrateLegacy(s);   // the retired Slide loads as Pitch
 
   s.mode = mode < linn::MODE_COUNT ? (linn::Mode)mode : linn::MODE_MONO;
   s.base_note = base <= 127 ? base : 24;
@@ -565,11 +558,11 @@ namespace LinnAppNS {
 constexpr uint8_t kPages = 5;
 constexpr uint32_t kPanicShowMs = 1000;
 static const char* const fn_codes[linn::FN_COUNT] = {
-  "OFF", "PIT", "PNB", "GAT", "PLS", "PRS", "Y", "VEL", "RLV", "FAD", "SLD"
+  "OFF", "PIT", "BND", "GAT", "PLS", "PRS", "Y", "VEL", "RLV", "FAD"
 };
 static const char* const fn_names[linn::FN_COUNT] = {
-  "Off", "Pitch", "Pitch nobend", "Gate", "Pulse", "Pressure", "Slide Y",
-  "Velocity", "Release vel", "Fader", "X slide"
+  "Off", "Pitch", "Bend", "Gate", "Pulse", "Pressure", "Slide Y",
+  "Velocity", "Release vel", "Fader"
 };
 static const char* const note_names[12] = {
   "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
@@ -624,7 +617,7 @@ FLASHMEM bool AppLinnStrument::ArgEditable(uint8_t o) const {
 FLASHMEM uint8_t AppLinnStrument::RowCount() const {
   switch (page_) {
     case 1: return linn::kOutputs;
-    case 2: return 6;
+    case 2: return 5;
     case 3: return clock_.mode == linn::CLOCK_OFF ? 1
                  : clock_.mode == linn::CLOCK_FROM_LINN ? 4 : 3;
     default: return 0;
@@ -723,12 +716,11 @@ FLASHMEM void AppLinnStrument::DrawOutputs() const {
 FLASHMEM void AppLinnStrument::DrawSettings() const {
   Chrome("SETTINGS", nullptr);
   char b[20];
-  // Six rows, five visible: the window follows the cursor.
-  const int first = LinnAppNS::clampi((int)cursor_[2] - 4, 0, 1);
-  for (int r = first; r < first + 5; ++r) {
-    const int y = 13 + 8 * (r - first);
-    static const char* const labels[6] = {"Mode", "Pitch scale", "Base note", "Bend range",
-                                          "Pitch to", "Slide"};
+  // Five rows, all visible.
+  for (int r = 0; r < 5; ++r) {
+    const int y = 13 + 8 * r;
+    static const char* const labels[5] = {"Mode", "Pitch scale", "Base note", "Bend range",
+                                          "Pitch to"};
     graphics.setPrintPos(2, y);
     graphics.print(labels[r]);
     switch (r) {
@@ -740,13 +732,12 @@ FLASHMEM void AppLinnStrument::DrawSettings() const {
         break;
       }
       case 3: snprintf(b, sizeof b, "%d semi", (int)settings_.bend_default); break;
-      case 4:
+      default:
         if (settings_.pitch_bus == 0) snprintf(b, sizeof b, "CV");
         else if (!OC::PresetBus::Enabled())
           snprintf(b, sizeof b, "%c bus off", 'A' + settings_.pitch_bus - 1);
         else snprintf(b, sizeof b, "Bus %c", 'A' + settings_.pitch_bus - 1);
         break;
-      default: snprintf(b, sizeof b, "%d st", (int)settings_.slide_range); break;
     }
     graphics.setPrintPos(72, y);
     graphics.print(b);
@@ -811,7 +802,7 @@ FLASHMEM void AppLinnStrument::DrawHelp() const {
   Chrome("HELP", nullptr);
   static const char* const lines[5] = {
     "iPad app: route", "Virtual LinnStrument", "-> Xenomorpher", "(MidiFire/AUM)",
-    "Bus note, A=slide"
+    "Bend: own out (H)"
   };
   for (uint8_t i = 0; i < 5; ++i) {
     graphics.setPrintPos(2, 13 + 8 * i);
@@ -917,16 +908,7 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
         int i = 0;
         while (i < 2 && order[i] != settings_.pitch_bus) ++i;
         const uint8_t nb = order[clampi(i + dir, 0, 2)];
-        if (nb != settings_.pitch_bus) {
-          linn::SetPitchTo(settings_, nb);
-          bus_centre_ = true;   // centre the new line (no-op for CV)
-        }
-        break;
-      }
-      default: {
-        static const uint8_t ranges[3] = {12, 24, 48};
-        int i = settings_.slide_range == 12 ? 0 : settings_.slide_range == 48 ? 2 : 1;
-        settings_.slide_range = ranges[clampi(i + dir, 0, 2)];
+        if (nb != settings_.pitch_bus) linn::SetPitchTo(settings_, nb);
         break;
       }
     }

@@ -181,10 +181,16 @@ constexpr uint32_t kPulseTicks = 167;   // 10 ms at 16.667 kHz
 constexpr uint32_t kRetrigTicks = 33;   // 2 ms
 
 enum Mode : uint8_t { MODE_MONO, MODE_POLY4, MODE_POLY2X, MODE_FADERS, MODE_COUNT };
+// Pitch carries the note only; pitch bend has its own output (Oren,
+// 2026-12-03: bend must never ride in a pitch CV or on the 200e bus).
+// The numbers are stored in presets: 2 was "pitch without bend" and is now
+// Bend (the old Mono default on H, so stored layouts move to the new map),
+// and 10 was the bus-era Slide, retired: it loads as Pitch.
 enum Fn : uint8_t {
-  FN_OFF, FN_PITCH, FN_PITCH_NOBEND, FN_GATE, FN_PULSE, FN_PRESSURE, FN_Y,
-  FN_VELOCITY, FN_RELEASE_VEL, FN_FADER, FN_SLIDE, FN_COUNT
+  FN_OFF, FN_PITCH, FN_BEND, FN_GATE, FN_PULSE, FN_PRESSURE, FN_Y,
+  FN_VELOCITY, FN_RELEASE_VEL, FN_FADER, FN_COUNT
 };
+constexpr uint8_t kFnLegacySlide = 10;
 
 struct Assign { uint8_t fn; uint8_t arg; };
 
@@ -193,7 +199,7 @@ inline void DefaultLayout(Mode m, Assign out[kOutputs]) {
   switch (m) {
     case MODE_MONO: {
       static const uint8_t f[kOutputs] = {FN_PITCH, FN_GATE, FN_PRESSURE, FN_Y,
-          FN_VELOCITY, FN_RELEASE_VEL, FN_PULSE, FN_PITCH_NOBEND};
+          FN_VELOCITY, FN_RELEASE_VEL, FN_PULSE, FN_BEND};
       for (uint8_t i = 0; i < kOutputs; ++i) out[i] = Assign{f[i], 0};
       break;
     }
@@ -225,7 +231,8 @@ struct Settings {
   bool scale_1v2 = true;
   uint8_t bend_default = 48;
   uint8_t pitch_bus = 0;     // Mono: 0 CV (default), 1 bus A, 2 bus B
-  uint8_t slide_range = 24;  // semitones: 12 / 24 / 48
+  uint8_t slide_range = 24;  // unused since bend left the pitch path; kept so
+                             // stored presets keep their size and layout
 };
 
 inline void InitSettings(Settings& s) {
@@ -238,14 +245,18 @@ inline void InitSettings(Settings& s) {
   for (uint8_t m = 0; m < MODE_COUNT; ++m) DefaultLayout((Mode)m, s.layout[m]);
 }
 
-// "Pitch to": picks the Mono bus line (0 = CV) and keeps Mono output A
-// matching it -- full pitch on CV, the slide alone when the bus carries the
-// note. A only changes while it holds one of those two functions.
+// "Pitch to": picks the Mono bus line (0 = CV). The bus carries the note,
+// never bend, and the CV outputs keep their own map.
 inline void SetPitchTo(Settings& s, uint8_t bus) {
   s.pitch_bus = bus > 2 ? 0 : bus;
-  Assign& a = s.layout[MODE_MONO][0];
-  if (s.pitch_bus && a.fn == FN_PITCH) a.fn = FN_SLIDE;
-  else if (!s.pitch_bus && a.fn == FN_SLIDE) a.fn = FN_PITCH;
+}
+
+// Stored layouts from before bend got its own output: the retired Slide
+// becomes Pitch. Call after loading, before validating.
+inline void MigrateLegacy(Settings& s) {
+  for (uint8_t m = 0; m < MODE_COUNT; ++m)
+    for (uint8_t o = 0; o < kOutputs; ++o)
+      if (s.layout[m][o].fn == kFnLegacySlide) s.layout[m][o].fn = FN_PITCH;
 }
 
 class Engine {
@@ -326,13 +337,11 @@ class Engine {
     bus_change_ = false;
   }
 
-  // Mono note for the 200e bus: the sounding note, sent slide_range lower so
-  // the slide CV's standing offset (range x 0.1 V) cancels. -1 until a note
-  // has sounded.
-  int16_t BusNote(const Settings& s) const {
+  // Mono note for the 200e bus: the sounding note, no bend, no offset.
+  // -1 until a note has sounded.
+  int16_t BusNote(const Settings&) const {
     if (!mono_has_) return -1;
-    int n = (int)mono_note_ - (int)s.slide_range;
-    return (int16_t)(n < 0 ? 0 : n > 127 ? 127 : n);
+    return (int16_t)mono_note_;
   }
   // True once after every change of the Mono sounding note.
   bool TakeBusNoteChange() {
@@ -376,9 +385,8 @@ class Engine {
       w.pulse = v.used && (uint32_t)(now - v.start_t) < kPulseTicks;
     }
     switch (a.fn) {
-      case FN_PITCH: return w.valid ? Pitch(s, w, true) : 0;
-      case FN_SLIDE: return Slide(s, w);
-      case FN_PITCH_NOBEND: return w.valid ? Pitch(s, w, false) : 0;
+      case FN_PITCH: return w.valid ? Pitch(s, w) : 0;
+      case FN_BEND: return Bend(s, w);
       case FN_GATE: return w.gate ? kFullScale : 0;
       case FN_PULSE: return w.pulse ? kFullScale : 0;
       case FN_PRESSURE: return w.valid ? Scale7(t_.Pressure(w.ch, w.note)) : 0;
@@ -402,31 +410,25 @@ class Engine {
 
   static int32_t Scale7(uint8_t v) { return (int32_t)v * kFullScale / 127; }
 
-  int32_t Pitch(const Settings& s, const View& w, bool bend) const {
+  int32_t Pitch(const Settings& s, const View& w) const {
     int32_t p = ((int32_t)w.note - (int32_t)s.base_note) * 128;
-    if (bend) {
-      const ChanState& c = t_.Chan(w.ch);
-      p += (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
-    }
     if (s.scale_1v2) p = p * 6 / 5;
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;
     return p;
   }
 
-  // (range + clamp(bend, +/-range)) semitones at the pitch scale; no base
-  // note. With no note it rests at the no-slide level.
-  int32_t Slide(const Settings& s, const View& w) const {
-    const int32_t r = (int32_t)s.slide_range * 128;
+  // The voice's channel bend, on its own output: rests at mid-scale (5 V)
+  // and moves at the pitch scale, so patched into a pitch input it bends in
+  // tune (+-48 semitones fit 0..10 V at both scales). No note: mid-scale.
+  int32_t Bend(const Settings& s, const View& w) const {
     int32_t b = 0;
     if (w.valid) {
       const ChanState& c = t_.Chan(w.ch);
-      b = (int32_t)c.bend * c.range / 64;
+      b = (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
     }
-    if (b < -r) b = -r;
-    if (b > r) b = r;
-    int32_t p = r + b;
-    if (s.scale_1v2) p = p * 6 / 5;
+    if (s.scale_1v2) b = b * 6 / 5;
+    int32_t p = kFullScale / 2 + b;
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;
     return p;

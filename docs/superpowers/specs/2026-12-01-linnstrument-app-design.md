@@ -41,14 +41,14 @@ setup.
 
 ```
 MONO                        POLY 4                POLY 2+X           FADERS
-A pitch 1.2V/oct + slide    A v1 pitch            A v1 pitch         A–H CC1–8 → 0–10 V
+A pitch 1.2V/oct (note)    A v1 pitch            A v1 pitch         A–H CC1–8 → 0–10 V
 B gate                      B v1 gate             B v1 gate
 C pressure (Z)              C v2 pitch            C v1 pressure
 D Y (CC74)                  D v2 gate             D v1 Y
 E velocity (held)           E v3 pitch            E v2 pitch
 F release velocity          F v3 gate             F v2 gate
 G pulse on note-on          G v4 pitch            G v2 pressure
-H pitch, no slide           H v4 gate             H v2 Y
+H bend (5 V = none)         H v4 gate             H v2 Y
 ```
 
 ## Non-goals
@@ -198,3 +198,25 @@ Oren: in Mono, the 200e bus carries the note to the 259e as plain note-on
   setting; slide is offered in every mode's function list (per voice).
 - Bench: how the 259e sums bus note and CV input, remote-enable for bend
   centre, slide accuracy given the 259e's old input calibration record.
+
+## Amendment 2026-12-03 (later): bend gets its own output (Oren)
+
+Oren: "just dont send pitch bend with the pitch information either in cv or
+the bus. bend is its own cv out." This replaces the slide scheme above.
+
+- **Pitch** (CV, every mode) is the note only. Per-note bend no longer moves
+  any pitch output.
+- **Bend** is its own output function. Default: Mono output **H**, which was
+  "pitch, no slide" and is redundant now that pitch has no bend. It can be
+  assigned to any output per voice (e.g. Poly 2+X). It rests at mid-scale
+  (5 V) and moves at the pitch scale (1.2 V/oct or 1 V/oct), so patched into
+  a pitch input it bends in tune. +-48 semitones fit 0-10 V. With no note it
+  sits at 5 V.
+- **Bus** (Pitch to = Bus A/B, Mono): note-on frames only, with the sounding
+  note as is (no offset). No bend frames and no bend-centre frames.
+- **Retired**: the slide function, the Slide range setting and the
+  bus-note offset. Stored codes stay stable: function 2 ("pitch nobend") is
+  now Bend, so stored Mono layouts get Bend on H; function 10 (slide) loads
+  as Pitch. The stored slide byte is kept for size compatibility and ignored.
+- Calls (Claude's): H for bend; 5 V rest; pitch-scale bend. Poly 4 uses all
+  eight outputs for pitch and gate, so bend there means giving up an output.

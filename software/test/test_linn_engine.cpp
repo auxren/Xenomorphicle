@@ -131,7 +131,7 @@ static void test_cc123_cc120_release_channel() {
 
 // ---- Engine ----
 static Settings mk(Mode m) { Settings s; InitSettings(s); s.mode = m; return s; }
-// Mono with output A back on pitch (the default is slide since the bus change).
+// Mono, output A on pitch (the default).
 static Settings mkp() { Settings s = mk(MODE_MONO); s.layout[MODE_MONO][0] = Assign{FN_PITCH, 0}; return s; }
 static void test_default_layouts_match_spec() {
   Settings s = mk(MODE_MONO);
@@ -157,12 +157,39 @@ static void test_pitch_clamps() {
   CHECK(e.Value(s, 0, 0) == 0);
 }
 
-static void test_bend_full_range_48() {
+// Pitch carries the note only (Oren 2026-12-03): bend has its own output.
+static void test_pitch_ignores_bend() {
   Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x91, 48, 100, 0);
   e.OnMessage(0xE1, 0x7F, 0x7F, 0);
-  int32_t want = (24 + 48) * 128 * 6 / 5, got = e.Value(s, 0, 0);
-  CHECK(got >= want - 2 && got <= want + 2);
+  CHECK(e.Value(s, 0, 0) == 24 * 128 * 6 / 5);
+  s.mode = MODE_POLY4; Engine p; p.Reset(s);          // every mode
+  p.OnMessage(0x91, 48, 100, 0);
+  p.OnMessage(0xE1, 0x7F, 0x7F, 0);
+  CHECK(p.Value(s, 0, 0) == 24 * 128 * 6 / 5);
+}
+
+// Bend: rests at mid-scale (5 V), moves at the pitch scale, clamps to 0..10 V.
+static void test_bend_output() {
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  CHECK(s.layout[MODE_MONO][7].fn == FN_BEND);
+  const int32_t mid = kFullScale / 2;
+  CHECK(e.Value(s, 7, 0) == mid);                      // no note yet
+  e.OnMessage(0xE1, 0x00, 0x60, 0);                    // +4096 = +24 st at range 48
+  e.OnMessage(0x91, 60, 100, 0);
+  CHECK(e.Value(s, 7, 0) == mid + 24 * 128 * 6 / 5);
+  s.scale_1v2 = false;
+  CHECK(e.Value(s, 7, 0) == mid + 24 * 128);
+  s.scale_1v2 = true;
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);                    // full up, inside 10 V
+  const int32_t up = e.Value(s, 7, 0);
+  CHECK(up > mid + 7360 && up <= kFullScale);
+  e.OnMessage(0xE1, 0x00, 0x00, 0);                    // full down, inside 0 V
+  const int32_t dn = e.Value(s, 7, 0);
+  CHECK(dn >= 0 && dn < mid - 7360);
+  e.OnMessage(0xE1, 0x00, 0x40, 0);
+  CHECK(e.Value(s, 7, 0) == mid);                      // centre
+  CHECK(e.Value(s, 0, 0) == 36 * 128 * 6 / 5);         // A: the note, no bend
 }
 
 static void test_mono_last_note_and_return() {
@@ -174,9 +201,10 @@ static void test_mono_last_note_and_return() {
   int32_t p64 = e.Value(s, 0, 2);
   e.OnMessage(0x82, 64, 0, 3);
   CHECK(e.Value(s, 1, 4) == kFullScale);
-  int32_t want = ((60 - 24) * 128 + 4096 * 48 / 64) * 6 / 5;
+  int32_t want = (60 - 24) * 128 * 6 / 5;          // the note only, no bend
   CHECK(e.Value(s, 0, 4) == want);
   CHECK(p64 != e.Value(s, 0, 4));
+  CHECK(e.Value(s, 7, 4) == kFullScale / 2 + 4096 * 48 / 64 * 6 / 5);  // bend on H
   e.OnMessage(0x81, 60, 0, 5);
   CHECK(e.Value(s, 1, 6) == 0);
   CHECK(e.Value(s, 0, 6) == want);             // keeps last pitch
@@ -191,13 +219,6 @@ static void test_mono_pulse_only_on_new_note() {
   e.OnMessage(0x92, 64, 100, 2000);
   e.OnMessage(0x82, 64, 0, 3000);              // return to 60
   CHECK(e.Value(s, 6, 3000) == 0);
-}
-
-static void test_pitch_nobend_ignores_bend() {
-  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
-  e.OnMessage(0x91, 48, 100, 0);
-  e.OnMessage(0xE1, 0x7F, 0x7F, 0);
-  CHECK(e.Value(s, 7, 0) == 24 * 128 * 6 / 5);
 }
 
 static void test_poly4_allocates_distinct_voices() {
@@ -277,8 +298,12 @@ static void test_single_channel_input_plays_poly() {
   e.OnMessage(0x90, 60, 100, 0); e.OnMessage(0x90, 64, 100, 0); e.OnMessage(0x90, 67, 100, 0);
   CHECK(e.VoiceGate(0) && e.VoiceGate(1) && e.VoiceGate(2) && !e.VoiceGate(3));
   int32_t b[3] = {e.Value(s, 0, 500), e.Value(s, 2, 500), e.Value(s, 4, 500)};
-  e.OnMessage(0xE0, 0x00, 0x60, 0);
-  for (int i = 0; i < 3; ++i) CHECK(e.Value(s, i * 2, 500) > b[i]);
+  for (uint8_t v = 0; v < 3; ++v) s.layout[MODE_POLY4][v * 2 + 1] = Assign{FN_BEND, v};
+  e.OnMessage(0xE0, 0x00, 0x60, 0);                      // the shared channel's bend
+  for (int i = 0; i < 3; ++i) {
+    CHECK(e.Value(s, i * 2, 500) == b[i]);               // pitch: note only
+    CHECK(e.Value(s, i * 2 + 1, 500) > kFullScale / 2);  // each voice's bend output
+  }
 }
 
 static void test_voice_index_beyond_count_is_zero() {
@@ -308,11 +333,12 @@ static void test_release_voices_keeps_rpn_range_and_faders() {
   CHECK(!e.VoiceGate(0));
   CHECK(e.Track().Chan(1).range == 24);
   CHECK(e.Track().Fader(2) == 100);
-  // A new note bends by the RPN range, not the default.
+  // A new note bends by the RPN range, not the default (on a Bend output).
+  s.layout[MODE_POLY4][1] = Assign{FN_BEND, 0};
   e.OnMessage(0x91, 48, 100, 0);
   e.OnMessage(0xE1, 0x7F, 0x7F, 0);
   s.scale_1v2 = false;
-  int32_t want = (24 + 24) * 128, got = e.Value(s, 0, 0);
+  int32_t want = kFullScale / 2 + 24 * 128, got = e.Value(s, 1, 0);
   CHECK(got >= want - 2 && got <= want + 2);
 }
 
@@ -352,49 +378,15 @@ static void test_engine_set_bend_default() {
   CHECK(e.Track().Fader(0) == 55);
 }
 
-static Settings mkslide(uint8_t range) {
-  Settings s = mk(MODE_MONO); s.slide_range = range;
-  s.layout[MODE_MONO][0] = Assign{FN_SLIDE, 0};
-  return s;
-}
-
-static void test_slide_values() {
-  Settings s = mkslide(24); Engine e; e.Reset(s);
-  e.OnMessage(0x91, 60, 100, 0);
-  CHECK(e.Value(s, 0, 0) == 3686);                       // centre, 1.2 V/oct
-  // channel range 48, bend half up = +24 st = the slide range
-  e.OnMessage(0xB1, 101, 0, 0); e.OnMessage(0xB1, 100, 0, 0); e.OnMessage(0xB1, 6, 48, 0);
-  e.OnMessage(0xE1, 0x00, 0x60, 0);
-  CHECK(e.Value(s, 0, 0) == 7372);
-  e.OnMessage(0xE1, 0x7F, 0x7F, 0);                      // +48 st clips to +24
-  CHECK(e.Value(s, 0, 0) == 7372);
-  e.OnMessage(0xE1, 0x00, 0x00, 0);                      // full down
-  CHECK(e.Value(s, 0, 0) == 0);
-  s.scale_1v2 = false;
-  e.OnMessage(0xE1, 0x00, 0x40, 0);
-  CHECK(e.Value(s, 0, 0) == 3072);                       // no 6/5, no base note
-  Settings s48 = mkslide(48); Engine e48; e48.Reset(s48);
-  e48.OnMessage(0x91, 60, 100, 0);
-  CHECK(e48.Value(s48, 0, 0) == 7372);
-  Settings s12 = mkslide(12); Engine e12; e12.Reset(s12);
-  e12.OnMessage(0x91, 60, 100, 0);
-  CHECK(e12.Value(s12, 0, 0) == 1843);
-  // no note yet: rests at the no-slide level
-  Engine e0; e0.Reset(s);
-  s.scale_1v2 = true;
-  CHECK(e0.Value(s, 0, 0) == 3686);
-}
-
 static void test_bus_note() {
   Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
   CHECK(e.BusNote(s) == -1);
   e.OnMessage(0x91, 60, 100, 0);
-  CHECK(e.BusNote(s) == 36);
+  CHECK(e.BusNote(s) == 60);                             // the sounding note, no offset
   e.OnMessage(0x91, 10, 100, 0);
-  CHECK(e.BusNote(s) == 0);
-  s.slide_range = 48;
-  e.OnMessage(0x91, 60, 100, 0);
-  CHECK(e.BusNote(s) == 12);
+  CHECK(e.BusNote(s) == 10);
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);                      // bend never moves it
+  CHECK(e.BusNote(s) == 10);
   e.ReleaseVoices();
   CHECK(e.BusNote(s) == -1);
 }
@@ -423,14 +415,27 @@ static void test_bus_note_change_flag() {
   CHECK(!e.TakeBusNoteChange());
 }
 
-static void test_slide_layouts() {
+static void test_layouts() {
   Settings s = mk(MODE_MONO);
   CHECK(s.layout[MODE_MONO][0].fn == FN_PITCH);   // CV is the default
+  CHECK(s.layout[MODE_MONO][7].fn == FN_BEND);
   CHECK(s.layout[MODE_POLY4][0].fn == FN_PITCH);
   CHECK(s.layout[MODE_POLY2X][2].fn == FN_PRESSURE);
   CHECK(s.layout[MODE_FADERS][0].fn == FN_FADER);
-  CHECK(s.pitch_bus == 0 && s.slide_range == 24);
-  CHECK(FN_SLIDE == FN_FADER + 1 && FN_COUNT == FN_SLIDE + 1);
+  CHECK(s.pitch_bus == 0);
+  // stored codes keep their meaning: 2 (old "pitch nobend") is now Bend,
+  // 10 (old slide) is retired and loads as Pitch
+  CHECK(FN_BEND == 2 && FN_COUNT == FN_FADER + 1 && kFnLegacySlide == 10);
+}
+
+static void test_migrate_legacy_slide() {
+  Settings s = mk(MODE_MONO);
+  s.layout[MODE_MONO][0] = Assign{kFnLegacySlide, 0};
+  s.layout[MODE_POLY2X][3] = Assign{kFnLegacySlide, 1};
+  MigrateLegacy(s);
+  CHECK(s.layout[MODE_MONO][0].fn == FN_PITCH && s.layout[MODE_MONO][0].arg == 0);
+  CHECK(s.layout[MODE_POLY2X][3].fn == FN_PITCH && s.layout[MODE_POLY2X][3].arg == 1);
+  CHECK(s.layout[MODE_MONO][7].fn == FN_BEND);          // others untouched
 }
 
 static void test_poly_aftertouch_one_channel() {
@@ -462,24 +467,22 @@ static void test_channel_pressure_still_used_without_poly_at() {
   CHECK(e.Value(s, 2, 500) == 50 * kFullScale / 127);
 }
 
-static void test_set_pitch_to_swaps_output_a() {
+static void test_set_pitch_to_leaves_outputs() {
   Settings s = mk(MODE_MONO);
   SetPitchTo(s, 1);
-  CHECK(s.pitch_bus == 1 && s.layout[MODE_MONO][0].fn == FN_SLIDE);
+  CHECK(s.pitch_bus == 1 && s.layout[MODE_MONO][0].fn == FN_PITCH);
   SetPitchTo(s, 2);
-  CHECK(s.pitch_bus == 2 && s.layout[MODE_MONO][0].fn == FN_SLIDE);
+  CHECK(s.pitch_bus == 2 && s.layout[MODE_MONO][0].fn == FN_PITCH);
   SetPitchTo(s, 0);
   CHECK(s.pitch_bus == 0 && s.layout[MODE_MONO][0].fn == FN_PITCH);
-  s.layout[MODE_MONO][0] = Assign{FN_Y, 0};          // user's own choice stays
-  SetPitchTo(s, 1);
-  CHECK(s.layout[MODE_MONO][0].fn == FN_Y);
-  CHECK(s.layout[MODE_POLY4][0].fn == FN_PITCH);     // other modes untouched
   SetPitchTo(s, 9);
   CHECK(s.pitch_bus == 0);
 }
 
 int main() {
-  test_set_pitch_to_swaps_output_a();
+  test_set_pitch_to_leaves_outputs();
+  test_migrate_legacy_slide();
+  test_bend_output();
   test_poly_aftertouch_one_channel();
   test_channel_pressure_still_used_without_poly_at();
   test_engine_held_count();
@@ -499,10 +502,9 @@ int main() {
   test_default_layouts_match_spec();
   test_pitch_1v2_scaling();
   test_pitch_clamps();
-  test_bend_full_range_48();
+  test_pitch_ignores_bend();
   test_mono_last_note_and_return();
   test_mono_pulse_only_on_new_note();
-  test_pitch_nobend_ignores_bend();
   test_poly4_allocates_distinct_voices();
   test_poly_free_voice_released_longest_ago();
   test_steal_oldest_and_release_of_stolen_note_is_ignored();
@@ -516,10 +518,9 @@ int main() {
   test_release_voices_drops_pitch_state();
   test_bend_default_spares_rpn_channels();
   test_engine_set_bend_default();
-  test_slide_values();
   test_bus_note();
   test_bus_note_change_flag();
-  test_slide_layouts();
+  test_layouts();
   printf("test_linn_engine: %d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;
 }
