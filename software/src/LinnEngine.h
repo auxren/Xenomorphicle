@@ -14,6 +14,12 @@
 
 namespace linn {
 
+// Output values are o_C pitch units: 128 a semitone, 1536 an octave. The
+// Xenomorpher's pitch path is natively 1.2 V/oct (its calibration points are
+// 1.2 V apart, CalRoutineMath.h), so 1536 units reach the jack as 1.2 V and
+// kFullScale (10 octaves) is 12 V, not 10 V. Gate, pulse, clock and the 7-bit
+// expression outputs (pressure, Y, velocity, faders) at kFullScale therefore
+// swing to about 12 V.
 constexpr int32_t kFullScale = 15360;
 constexpr uint8_t kMaxHeld = 16;
 constexpr uint8_t kMaxVoices = 4;
@@ -418,22 +424,22 @@ class Engine {
       const ChanState& c = t_.Chan(w.ch);
       p += (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
     }
-    if (s.scale_1v2) p = p * 6 / 5;
+    if (!s.scale_1v2) p = p * 5 / 6;   // 1.2 V/oct is native; 1 V/oct is 5/6 of it
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;
     return p;
   }
 
-  // The voice's channel bend, on its own output: rests at mid-scale (5 V)
+  // The voice's channel bend, on its own output: rests at mid-scale (6 V)
   // and moves at the pitch scale, so patched into a pitch input it bends in
-  // tune (+-48 semitones fit 0..10 V at both scales). No note: mid-scale.
+  // tune (+-48 semitones fit 0..12 V at both scales). No note: mid-scale.
   int32_t Bend(const Settings& s, const View& w) const {
     int32_t b = 0;
     if (w.valid) {
       const ChanState& c = t_.Chan(w.ch);
       b = (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
     }
-    if (s.scale_1v2) b = b * 6 / 5;
+    if (!s.scale_1v2) b = b * 5 / 6;   // as Pitch()
     int32_t p = kFullScale / 2 + b;
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;
