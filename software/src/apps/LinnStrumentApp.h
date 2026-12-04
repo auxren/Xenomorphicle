@@ -585,6 +585,7 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
   c.linn_div = ldiv;
 
   settings_ = s;
+  suspended_ = true;   // new settings: the next Resume must apply them in full
   clock_ = c;   // the ISR picks up a changed tr_div / linn_div itself
   RequestReset();
   // Restore runs io_settings_.Restore() after Init(), which would otherwise
