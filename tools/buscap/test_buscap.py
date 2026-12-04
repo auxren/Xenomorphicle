@@ -328,6 +328,30 @@ class OursStart(unittest.TestCase):
         self.assertEqual(res["alf"]["frame"], 1)
         self.assertIsNone(res["misaligned"])
 
+    def test_queued_collision_earlier_frame_has_compatible_address(self):
+        # Earlier frame 0x02 satisfies "first diff = ours 1 / wire 0" against our 0x08
+        # too; the frame open at the trigger is the one that lost.
+        bus = synth.Bus()
+        bus.master_frame(300.0, [0x02, 0x00, 0x11], drive_mv=synth.THIRD_MV)
+        bus.master_frame(synth.T0, synth.TX, until_slot=5)
+        bus.master_frame(synth.T0, OTHER_ALF4, drive_mv=synth.THIRD_MV)
+        trig = synth.T0 + 5 + 10 * 7 + 3
+        res = decode(bus.dump(trig, cause="ALF", tx=synth.TX, tx_start_us=250.0,
+                              tx_end_us=trig + 20))
+        self.assertEqual([f["ours"] for f in res["frames"]], [False, True])
+        self.assertEqual(res["alf"]["frame"], 1)
+        self.assertEqual(res["alf"]["frame_bit"], 4)
+
+    def test_earlier_same_address_frame_is_not_ours_for_alf(self):
+        bus = synth.Bus()
+        bus.master_frame(300.0, synth.TX, drive_mv=synth.THIRD_MV)
+        bus.master_frame(synth.T0, synth.TX, until_slot=40)
+        bus.master_frame(synth.T0, [0x08, 0x00, 0x22, 0x14, 0xFF], drive_mv=synth.THIRD_MV)
+        trig = synth.T0 + 5 + 10 * 42 + 3
+        res = decode(bus.dump(trig, cause="ALF", tx=synth.TX, tx_start_us=250.0,
+                              tx_end_us=trig + 20))
+        self.assertEqual([f["ours"] for f in res["frames"]], [False, True])
+
     def test_third_party_start_with_other_address_is_not_ours(self):
         # Our frame never reached the wire; a third party starts 10 us after tx_start.
         bus = synth.Bus()

@@ -238,7 +238,12 @@ def analyze(blk, refs=None):
         lo = blk.tx_start - m
         hi = n if blk.tx_end < 0 else blk.tx_end + m   # no tx_end: still inside Wire.endTransmission
         cands = [(s_, _addr_at(s_, sda, scl)) for s_ in starts if lo <= s_ <= hi]
-        for s_, a in cands:
+        if blk.cause == "ALF":
+            # The frame open at the trigger is the one that lost: the last START
+            # at or before it. Earlier queued frames in the window are not ours.
+            cands = [c for c in cands if c[0] <= blk.trig]
+        order = list(reversed(cands)) if blk.cause == "ALF" else cands
+        for s_, a in order:
             if a == blk.tx[0]:
                 ours_idx = s_
                 break
@@ -246,7 +251,7 @@ def analyze(blk, refs=None):
             # Arbitration lost inside the address byte: the wire equals ours up to the
             # bit where we sent 1 and it reads 0, then it is the winner's. A first
             # difference the other way (we drive 0, wire 1) cannot be us.
-            for s_, a in cands:
+            for s_, a in reversed(cands):   # the latest candidate: the collision is the last frame
                 if a is not None and _lost_in_byte(blk.tx[0], a):
                     ours_idx = s_
                     res["notes"].append("our address byte reads 0x%02X on the wire (we sent 0x%02X): "
