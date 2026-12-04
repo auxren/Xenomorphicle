@@ -24,7 +24,7 @@ Times are microseconds relative to the trigger sample (an edge is stamped with
 the first sample showing the new level). Per block:
 
 - START / repeated START / STOP. A START is "ours" if it comes within
-  -5..+100 us of `tx_start`, otherwise "third party" (with no own frame in the
+  -2..+30 us of `tx_start` (the firmware stamps it right before the transmit really starts, after any wait for an idle bus), otherwise "third party" (with no own frame in the
   record the origin is "unknown").
 - Every byte in hex with ACK or NACK; byte 0 also as 7-bit address and R/W.
 - `SCL stretch`: SCL low longer than 5 us half bit + 2 us margin (the measured

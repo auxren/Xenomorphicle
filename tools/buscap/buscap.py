@@ -24,8 +24,13 @@ STRETCH_MARGIN_US = 2.0      # SCL low longer than HALF_BIT+margin = a stretch
 V_IL_MV = 1000.0             # I2C 0.3*3.3 V: below this is a logic 0
 V_IH_MV = 2300.0             # I2C 0.7*3.3 V: above this is a logic 1
 SETTLE_US = 1.0              # a level must hold >= this (min 2 samples) to count
-OUR_START_BEFORE_US = 5.0    # our START may not be earlier than tx_start - this
-OUR_START_AFTER_US = 100.0   # ... nor later than tx_start + this
+# tx_start is stamped by the firmware right before Wire.endTransmission(), after
+# any wait for an idle bus. From there to our START on the wire: a few us to fill
+# the FIFO and the LPI2C START set-up (about 5 us at 100 kHz), plus one or two
+# samples of ADC phase. So our START is the first one in this tight window; a
+# START that precedes it belongs to a frame that was already running.
+OUR_START_BEFORE_US = 2.0    # our START may not be earlier than tx_start - this
+OUR_START_AFTER_US = 30.0    # ... nor later than tx_start + this
 HOLD_TAIL_US = 2.0           # a low <= this that touches a slot start is the previous
                              # bit's driver letting go (I2C data hold), not a new low
 
@@ -63,6 +68,7 @@ class Block:
 
 # ---------------------------------------------------------------- parsing
 _KV = re.compile(r"(\w+)=(.*?)(?=\s+\w+=|\s*$)")
+_OPENER = re.compile(r"^BUSCAP (\d+)$")
 _SAMPLE = re.compile(r"^[0-9A-Fa-f]{6}$")
 
 
@@ -108,8 +114,12 @@ def parse_dump(text):
     for ln, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if blk is None:
-            if line.startswith("BUSCAP"):
-                if line != "BUSCAP 1":
+            # Only the exact opener "BUSCAP <version>" starts a block. The firmware's
+            # status lines (BUSCAP,ARMED,... BUSCAP,SLOT,...) and any console noise
+            # outside a block are ignored.
+            m = _OPENER.match(line)
+            if m:
+                if m.group(1) != "1":
                     raise DumpError("line %d: unsupported dump version %r" % (ln, line))
                 blk, hdr = Block(), {}
             continue
@@ -202,7 +212,7 @@ def analyze(blk, refs=None):
     scl = to_logic(scl_mv, rate)
     trim = max(2, math.ceil(rate * SETTLE_US * 1e-6 - 1e-9))
     res = {"cause": blk.cause, "events": [], "frames": [], "lows": [], "stretches": [],
-           "holds": [], "alf": None, "at_trigger": None, "recover": None,
+           "holds": [], "alf": None, "misaligned": None, "at_trigger": None, "recover": None,
            "notes": [], "tx": blk.tx, "trig": blk.trig, "rate_hz": rate}
     events = res["events"]
 
@@ -370,14 +380,29 @@ def _analyze_frame(blk, res, fi, fr, sda, sda_mv, scl, trim, refs, ev, us):
     # first wire/frame mismatch = the ALF bit
     alf_slot = None
     if exp is not None:
+        misaligned = None
         for b in range(min(len(bits), len(exp))):
             if b % 9 != 8 and bits[b] != exp[b]:
-                alf_slot = b
+                if exp[b]:
+                    alf_slot = b
+                else:
+                    misaligned = b
                 break
+        if misaligned is not None:
+            # We drove 0 and the wire reads 1: impossible on an open-drain bus,
+            # so this is not an arbitration loss. The frame we compare against
+            # is not ours (wrong START chosen) or the samples are mis-thresholded.
+            b = misaligned
+            res["misaligned"] = {"frame": fi, "frame_bit": b, "byte": b // 9, "bit": b % 9,
+                                 "t_us": us(rises[b]), "idx": rises[b]}
+            msg = ("frame/wire misaligned at frame bit %d (%s): our frame drives 0, wire is 1 "
+                   "(impossible on open-drain); wrong START picked or bad threshold"
+                   % (b, _bitname(b)))
+            ev(rises[b], "MISALIGNED", msg, prio=2, frame=fi)
+            res["notes"].append(msg)
         if alf_slot is not None:
             b = alf_slot
-            what = ("we sent 1, wire is 0 (another driver holds SDA low)" if exp[b]
-                    else "we drove 0, wire is 1")
+            what = "we sent 1, wire is 0 (another driver holds SDA low)"
             idx = rises[b]
             res["alf"] = {"frame": fi, "frame_bit": b, "byte": b // 9, "bit": b % 9,
                           "t_us": us(idx), "idx": idx, "sent": exp[b], "wire": bits[b]}
@@ -549,6 +574,10 @@ def render(res, blk=None, index=1):
             out.append("ALF bit index: frame bit %d = byte %d bit %d at %+.1f us "
                        "(we sent %d, wire %d)" % (a["frame_bit"], a["byte"], a["bit"], a["t_us"],
                                                   a["sent"], a["wire"]))
+        elif res["misaligned"]:
+            m = res["misaligned"]
+            out.append("ALF bit index: frame/wire misaligned at frame bit %d (we drove 0, wire 1); "
+                       "not an arbitration loss" % m["frame_bit"])
         elif res["tx"] is not None:
             out.append("ALF bit index: no wire/frame mismatch found")
         t = res["at_trigger"]

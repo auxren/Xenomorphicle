@@ -286,6 +286,65 @@ class Robustness(unittest.TestCase):
         self.assertFalse(res["frames"][0]["ours"])
 
 
+class ConsoleNoise(unittest.TestCase):
+    def test_status_lines_around_two_dumps_are_ignored(self):
+        d1, _, _ = synth.clean_frame()
+        d2, _ = synth.alf_frame(4, OTHER_ALF4)
+        log = ("pew!\r\n"
+               "BUSCAP,ARMED,ALF,rate_hz=1000000,bits=12,adck_hz=10000000,conv_ns=868,dma_ch=3\r\n"
+               "BUSCAP,STATUS,armed=ALF,phase=run,rate_hz=1000000,bits=12,etc_err=0,dma_err=0,ring=1,slots=1\r\n"
+               "xeno> heap free 123456\r\n"
+               + d1.replace("\n", "\r\n") +
+               "BUSCAP,SLOT,0,cause=ALF,age_ms=10,n=4096,trig=3000,post=1096,post_exp=1096,tx_start=2900,overruns=0,late=0\r\n"
+               "BUSCAP,PAD,sda=1,scl=1\r\n"
+               "BUSCAP,NONE\r\n"
+               "BUSCAP,TRIG,MANUAL\r\n"
+               "BUSCAP,DISARMED\r\n"
+               + d2.replace("\n", "\r\n") +
+               "BUSCAP,ERR,busy (armed=ALF phase=run)\r\n")
+        out = buscap.decode_text(log)
+        self.assertEqual(len(out), 2)
+        self.assertEqual([r["cause"] for _, r in out], ["MANUAL", "ALF"])
+
+    def test_unknown_version_still_rejected(self):
+        with self.assertRaises(buscap.DumpError):
+            buscap.parse_dump("BUSCAP 2\n")
+
+
+class OursStart(unittest.TestCase):
+    def test_queued_collision_third_party_frame_first(self):
+        # tx_start is stamped after the idle wait: the third-party frame before it is not ours.
+        bus = synth.Bus()
+        bus.master_frame(300.0, [0x20, 0x00, 0x11], drive_mv=synth.THIRD_MV)
+        bus.master_frame(synth.T0, synth.TX, until_slot=5)
+        bus.master_frame(synth.T0, OTHER_ALF4, drive_mv=synth.THIRD_MV)
+        trig = synth.T0 + 5 + 10 * 7 + 3
+        res = decode(bus.dump(trig, cause="ALF", tx=synth.TX, tx_start_us=synth.T0 - 3))
+        self.assertEqual([f["ours"] for f in res["frames"]], [False, True])
+        self.assertEqual(res["alf"]["frame_bit"], 4)
+        self.assertEqual(res["alf"]["frame"], 1)
+        self.assertIsNone(res["misaligned"])
+
+    def test_third_party_start_just_after_tx_start_is_misaligned_not_alf(self):
+        # Our frame never reached the wire; a third party starts 10 us after tx_start and
+        # sends a 1 where we would send 0. Open-drain cannot do that: not an ALF.
+        bus = synth.Bus()
+        bus.master_frame(synth.T0 + 10.0, [0x0C, 0x00, 0x22, 0x14, 0xFF], drive_mv=synth.THIRD_MV)
+        res = decode(bus.dump(synth.T0 + 5 + 10 * 8 + 10, cause="ALF", tx=synth.TX,
+                              tx_start_us=synth.T0))
+        self.assertIsNone(res["alf"])
+        self.assertIsNotNone(res["misaligned"])
+        self.assertEqual(res["misaligned"]["frame_bit"], 5)
+        self.assertIn("misaligned", "\n".join(e["text"] for e in res["events"]))
+        self.assertNotIn("we drove 0, wire is 1", "\n".join(e["text"] for e in res["events"]))
+
+    def test_start_beyond_window_is_not_ours(self):
+        bus = synth.Bus()
+        f = bus.master_frame(synth.T0 + 60.0, synth.TX)
+        res = decode(bus.dump(f["t_stop"] + 40, cause="MANUAL", tx=synth.TX, tx_start_us=synth.T0))
+        self.assertFalse(res["frames"][0]["ours"])
+
+
 class Refs(unittest.TestCase):
     REFS = {"ours": 60, "c8051": 250, "third": 120}
 
