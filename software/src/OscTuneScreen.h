@@ -56,6 +56,8 @@ class OscTuneScreen {
   uint16_t code_ = 0;     // the code held now
   bool editing_ = false;
   bool busy_ = false;     // Start was refused: the counter is taken
+  bool confirm_clear_ = false;  // Clear was pressed once: the next R press clears
+  bool slow_gate_ = false;      // the counter's gate was SLOW before the run: put it back
   bool holding_ = false;  // DAC::Hold is ours
   bool selected_ = false; // the counter's source is ours
   bool restart_ = false;  // the held code changed: restart the settle on the next Loop

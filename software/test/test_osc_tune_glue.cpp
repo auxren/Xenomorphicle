@@ -39,21 +39,51 @@ static void test_pacer_waits_for_settle_then_a_newer_result() {
   // the settle ends: seq 7 is what was there, it is the baseline, not a reading
   CHECK(p.Step(1150, true, 7) == Pacer::Take::WAIT);
   CHECK(p.Step(1200, true, 7) == Pacer::Take::WAIT);
-  CHECK(p.Step(1250, true, 8) == Pacer::Take::READING);
-  // the same result is not taken twice; the next one is (second scan reading)
-  CHECK(p.Step(1251, true, 8) == Pacer::Take::WAIT);
-  CHECK(p.Step(1350, true, 9) == Pacer::Take::READING);
+  // seq 8's gate began before the settle ended: dropped
+  CHECK(p.Step(1210, true, 8) == Pacer::Take::WAIT);
+  CHECK(p.Step(1300, true, 8) == Pacer::Take::WAIT);
+  CHECK(p.Step(1310, true, 9) == Pacer::Take::READING);
+  // the same result is not taken twice; the next one is (second scan reading,
+  // same code: nothing is dropped)
+  CHECK(p.Step(1311, true, 9) == Pacer::Take::WAIT);
+  CHECK(p.Step(1410, true, 10) == Pacer::Take::READING);
+}
+
+// A 1 s gate (the console can leave the counter SLOW): the first result after
+// the settle was measured mostly at the previous code. It must not be taken
+// however long after the settle it arrives; only the one after it is.
+static void test_pacer_drops_the_result_whose_gate_straddles_the_settle() {
+  Pacer p;
+  p.Restart(10000);                                    // code changed; a gate began at 9150
+  CHECK(p.Step(10150, true, 20) == Pacer::Take::WAIT);  // settle over, baseline
+  CHECK(p.Step(10151, true, 21) == Pacer::Take::WAIT);  // gate 9150..10150: 85% old code
+  CHECK(p.Step(11150, true, 21) == Pacer::Take::WAIT);
+  CHECK(p.Step(11151, true, 22) == Pacer::Take::READING);  // gate 10150..11150
+  // and again after the next code change
+  p.Restart(11151);
+  CHECK(p.Step(11301, true, 22) == Pacer::Take::WAIT);
+  CHECK(p.Step(12151, true, 23) == Pacer::Take::WAIT);  // gate 11150..12150 began before the change
+  CHECK(p.Step(13151, true, 24) == Pacer::Take::READING);
+  // a result that arrives during the settle is never the dropped one: the drop
+  // is counted from the settle, so one more still goes
+  p.Restart(20000);
+  CHECK(p.Step(20100, true, 25) == Pacer::Take::WAIT);
+  CHECK(p.Step(20150, true, 25) == Pacer::Take::WAIT);
+  CHECK(p.Step(20200, true, 26) == Pacer::Take::WAIT);
+  CHECK(p.Step(20300, true, 27) == Pacer::Take::READING);
 }
 
 static void test_pacer_restart_settles_again() {
   Pacer p;
   p.Restart(0);
   CHECK(p.Step(150, true, 1) == Pacer::Take::WAIT);
-  CHECK(p.Step(160, true, 2) == Pacer::Take::READING);
-  p.Restart(160);                                   // the code changed
-  CHECK(p.Step(200, true, 3) == Pacer::Take::WAIT);  // new, but inside the settle
-  CHECK(p.Step(310, true, 3) == Pacer::Take::WAIT);  // baseline
-  CHECK(p.Step(320, true, 4) == Pacer::Take::READING);
+  CHECK(p.Step(160, true, 2) == Pacer::Take::WAIT);
+  CHECK(p.Step(260, true, 3) == Pacer::Take::READING);
+  p.Restart(260);                                   // the code changed
+  CHECK(p.Step(300, true, 4) == Pacer::Take::WAIT);  // new, but inside the settle
+  CHECK(p.Step(410, true, 4) == Pacer::Take::WAIT);  // baseline
+  CHECK(p.Step(420, true, 5) == Pacer::Take::WAIT);  // dropped again after a restart
+  CHECK(p.Step(520, true, 6) == Pacer::Take::READING);
 }
 
 static void test_pacer_first_result_ever() {
@@ -61,8 +91,9 @@ static void test_pacer_first_result_ever() {
   p.Restart(0);
   CHECK(p.Step(150, false, 0) == Pacer::Take::WAIT);   // nothing published yet
   CHECK(p.Step(200, false, 0) == Pacer::Take::WAIT);
-  CHECK(p.Step(260, true, 0) == Pacer::Take::READING); // any first result is newer than none
+  CHECK(p.Step(260, true, 0) == Pacer::Take::WAIT);    // the first ever: newer than none, dropped
   CHECK(p.Step(261, true, 0) == Pacer::Take::WAIT);
+  CHECK(p.Step(360, true, 1) == Pacer::Take::READING);
 }
 
 static void test_pacer_times_out_and_keeps_going() {
@@ -81,7 +112,8 @@ static void test_pacer_survives_millis_wrap() {
   p.Restart(t0);
   CHECK(p.Step(t0 + 100, true, 1) == Pacer::Take::WAIT);   // wrapped, still settling
   CHECK(p.Step(t0 + 150, true, 1) == Pacer::Take::WAIT);
-  CHECK(p.Step(t0 + 160, true, 2) == Pacer::Take::READING);
+  CHECK(p.Step(t0 + 160, true, 2) == Pacer::Take::WAIT);
+  CHECK(p.Step(t0 + 260, true, 3) == Pacer::Take::READING);
 }
 
 static bool eq(const char *a, const char *b) { return strcmp(a, b) == 0; }
@@ -96,24 +128,28 @@ static void test_texts() {
   Lines l;
   FailLines(OscTune::Fail::NO_SIGNAL, 6, &l);
   CHECK(eq(l.a, "No signal at 7.2 V")); CHECK(eq(l.b, ""));
-  FailLines(OscTune::Fail::NO_CONVERGE, 5, &l);
-  CHECK(eq(l.a, "Not converging at 6 V")); CHECK(eq(l.b, ""));
-  FailLines(OscTune::Fail::NO_CONVERGE, 3, &l);             // 23 characters on one line
-  CHECK(eq(l.a, "Not converging")); CHECK(eq(l.b, "at 3.6 V"));
+  FailLines(OscTune::Fail::NO_SIGNAL, 5, &l);
+  CHECK(eq(l.a, "No signal at 6.0 V")); CHECK(eq(l.b, ""));   // always a tenth
+  FailLines(OscTune::Fail::NO_SIGNAL, 9, &l);
+  CHECK(eq(l.a, "No signal at 10.8 V")); CHECK(eq(l.b, ""));
+  FailLines(OscTune::Fail::NO_CONVERGE, 3, &l);
+  CHECK(eq(l.a, "No lock at 3.6 V")); CHECK(eq(l.b, ""));
+  FailLines(OscTune::Fail::NO_CONVERGE, 9, &l);
+  CHECK(eq(l.a, "No lock at 10.8 V")); CHECK(eq(l.b, ""));
   FailLines(OscTune::Fail::NO_CONVERGE, 10, &l);
-  CHECK(eq(l.a, "Not converging")); CHECK(eq(l.b, "at 12 V"));
+  CHECK(eq(l.a, "No lock at 12.0 V")); CHECK(eq(l.b, ""));
   FailLines(OscTune::Fail::NO_RANGE, -1, &l);
   CHECK(eq(l.a, "No usable range")); CHECK(eq(l.b, ""));
   FailLines(OscTune::Fail::ABORTED, 4, &l);
   CHECK(eq(l.a, "Stopped")); CHECK(eq(l.b, ""));
 
-  // every failure at every point fits the screen
+  // every failure at every point fits the screen, on the first line alone
   const OscTune::Fail all[] = {OscTune::Fail::NO_RANGE, OscTune::Fail::NO_SIGNAL,
                                OscTune::Fail::NO_CONVERGE, OscTune::Fail::ABORTED};
   for (OscTune::Fail f : all)
     for (int k = -1; k < OscTune::kPoints; ++k) {
       FailLines(f, k, &l);
-      CHECK((int)strlen(l.a) <= kLineChars); CHECK((int)strlen(l.b) <= kLineChars);
+      CHECK((int)strlen(l.a) <= kLineChars); CHECK(l.b[0] == 0);
       CHECK(l.a[0] != 0);
     }
 
@@ -137,6 +173,7 @@ static void test_texts() {
 int main() {
   test_reading_needs_ok_and_low_sigma();
   test_pacer_waits_for_settle_then_a_newer_result();
+  test_pacer_drops_the_result_whose_gate_straddles_the_settle();
   test_pacer_restart_settles_again();
   test_pacer_first_result_ever();
   test_pacer_times_out_and_keeps_going();

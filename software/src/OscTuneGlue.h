@@ -30,15 +30,19 @@ inline OscTune::Reading ToReading(const ScopeFreq::Result &r) {
 }
 
 // When to hand the run a reading. After the held code changes (Restart), nothing
-// is taken for OscTune::kSettleMs; the counter's sequence number is noted at
-// that moment and the first result newer than it is the reading. Further
-// readings at the same code (the scan takes two per point) are simply the next
-// newer results. Times are millis(): unsigned differences, so a wrap is harmless.
+// is taken for OscTune::kSettleMs, and the counter's sequence number is noted at
+// that moment. A result describes the gate BEFORE its publication, so the first
+// result newer than that one is dropped as well: its gate, whatever its length,
+// may have begun before the settle ended or even before the code changed. The
+// counter's gates follow one another, so the second newer result was measured
+// entirely after the settle; that one is the reading. Further readings at the
+// same code (the scan takes two per point) are simply the next newer results.
+// Times are millis(): unsigned differences, so a wrap is harmless.
 class Pacer {
  public:
   enum class Take : uint8_t { WAIT, READING, TIMEOUT };
 
-  void Restart(uint32_t now_ms) { t_code_ = now_ms; settled_ = false; }
+  void Restart(uint32_t now_ms) { t_code_ = now_ms; settled_ = false; skip_ = true; }
 
   // have/seq: ScopeFreqSvc::Read()'s return and the result's seq.
   Take Step(uint32_t now_ms, bool have, uint32_t seq) {
@@ -50,6 +54,7 @@ class Pacer {
     }
     if (have && (!have_base_ || seq != base_seq_)) {
       have_base_ = true; base_seq_ = seq; t_wait_ = now_ms;
+      if (skip_) { skip_ = false; return Take::WAIT; }  // its gate straddles the settle
       return Take::READING;
     }
     if (now_ms - t_wait_ >= kReadTimeoutMs) { t_wait_ = now_ms; return Take::TIMEOUT; }
@@ -58,7 +63,7 @@ class Pacer {
 
  private:
   uint32_t t_code_ = 0, t_wait_ = 0, base_seq_ = 0;
-  bool settled_ = false, have_base_ = false;
+  bool settled_ = false, have_base_ = false, skip_ = true;
 };
 
 inline char OutLetter(int label) {
@@ -75,7 +80,7 @@ inline int ClampPoint(int point) {
   return point < 0 ? 0 : point >= OscTune::kPoints ? OscTune::kPoints - 1 : point;
 }
 
-// The voltage of a table point: "6" or "7.2", or "6.0" with tenths forced.
+// The voltage of a table point: "6.0", "7.2"; without tenths forced, "6".
 inline void PointVolts(char *out, size_t n, int point, bool tenths) {
   const int t = (ClampPoint(point) * kPointMv + 50) / 100;
   if (tenths || t % 10) snprintf(out, n, "%d.%d", t / 10, t % 10);
@@ -90,9 +95,9 @@ inline void SpanText(char *out, size_t n, int first, int last) {
   snprintf(out, n, "Tuned %s-%s V", a, b);
 }
 
-// A failed run in one or two lines of at most kLineChars: the reason, and the
-// point where it has one ("No signal at 7.2 V"). The place moves to the second
-// line only when the two do not fit one ("Not converging" / "at 3.6 V").
+// A failed run in lines of at most kLineChars: the reason, and the point where
+// it has one ("No signal at 7.2 V", "No lock at 10.8 V"). Every text fits the
+// first line today; the second line is the safety net for a longer wording.
 struct Lines { char a[32]; char b[32]; };
 inline void FailLines(OscTune::Fail f, int point, Lines *o) {
   const char *reason = "";
@@ -101,13 +106,13 @@ inline void FailLines(OscTune::Fail f, int point, Lines *o) {
     case OscTune::Fail::NONE: break;
     case OscTune::Fail::NO_RANGE: reason = "No usable range"; break;
     case OscTune::Fail::NO_SIGNAL: reason = "No signal"; placed = true; break;
-    case OscTune::Fail::NO_CONVERGE: reason = "Not converging"; placed = true; break;
+    case OscTune::Fail::NO_CONVERGE: reason = "No lock"; placed = true; break;
     case OscTune::Fail::ABORTED: reason = "Stopped"; break;
   }
   o->b[0] = 0;
   if (!placed || point < 0) { snprintf(o->a, sizeof o->a, "%s", reason); return; }
   char v[8], where[16];
-  PointVolts(v, sizeof v, point, false);
+  PointVolts(v, sizeof v, point, true);
   snprintf(where, sizeof where, "at %s V", v);
   if ((int)(strlen(reason) + 1 + strlen(where)) <= kLineChars) {
     snprintf(o->a, sizeof o->a, "%s %s", reason, where);

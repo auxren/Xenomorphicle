@@ -83,6 +83,7 @@ FLASHMEM bool OscTuneScreen::Open(uint8_t out_label, OscTune::Scale s) {
   cursor_ = ROW_OUTPUT;
   editing_ = false;
   busy_ = false;
+  confirm_clear_ = false;
   have_last_ = false;
   view_ = View::SETUP;
   return true;
@@ -92,7 +93,12 @@ FLASHMEM bool OscTuneScreen::Open(uint8_t out_label, OscTune::Scale s) {
 FLASHMEM void OscTuneScreen::Start() {
   if (ScopeFreqSvc::ActiveSource() >= 0) { busy_ = true; return; }
   busy_ = false;
+  confirm_clear_ = false;
   phys_ = (int8_t)OutPhys(label_);
+  // The gate is the counter's own setting and outlives Select/Deselect (the
+  // console can leave it SLOW): the run uses FAST and puts the old one back.
+  slow_gate_ = ScopeFreqSvc::GetGate() == ScopeFreqSvc::Gate::SLOW;
+  ScopeFreqSvc::SetGate(ScopeFreqSvc::Gate::FAST);
   ScopeFreqSvc::Select(ScopeSources::SRC_IN_L);
   selected_ = true;
   have_last_ = false;
@@ -112,7 +118,12 @@ FLASHMEM void OscTuneScreen::HoldNext() {
 
 FLASHMEM void OscTuneScreen::EndRun() {
   if (holding_) { OC::DAC::Release(phys_); holding_ = false; }
-  if (selected_) { ScopeFreqSvc::Deselect(); selected_ = false; }
+  if (selected_) {
+    ScopeFreqSvc::Deselect();
+    if (slow_gate_) ScopeFreqSvc::SetGate(ScopeFreqSvc::Gate::SLOW);
+    slow_gate_ = false;
+    selected_ = false;
+  }
   restart_ = false;
 }
 
@@ -138,6 +149,7 @@ FLASHMEM void OscTuneScreen::Clear() {
 FLASHMEM void OscTuneScreen::Close() {
   if (view_ == View::RUNNING) run_.Abort();
   EndRun();
+  confirm_clear_ = false;
   view_ = View::CLOSED;
 }
 
@@ -185,7 +197,11 @@ FLASHMEM void OscTuneScreen::HandleButton(const UI::Event &event) {
       busy_ = false;
       switch (cursor_) {
         case ROW_START: Start(); break;
-        case ROW_CLEAR: Clear(); break;
+        case ROW_CLEAR:
+          // Two presses: the first only asks.
+          if (confirm_clear_) { Clear(); confirm_clear_ = false; }
+          else confirm_clear_ = Tuned();
+          break;
         default: editing_ = !editing_; break;
       }
       break;
@@ -196,7 +212,12 @@ FLASHMEM void OscTuneScreen::HandleButton(const UI::Event &event) {
       view_ = View::RESULT;
       break;
     case View::RESULT:
-      if (r) view_ = View::SETUP;
+      if (l) { Close(); return; }
+      if (!r) return;
+      // After a failure R tries again, same output and scale. A refused start
+      // (counter taken meanwhile) lands on setup, which says so.
+      if (run_.phase() != OscTune::Phase::DONE) Start();
+      if (view_ != View::RUNNING) view_ = View::SETUP;
       break;
     default: break;
   }
@@ -206,6 +227,7 @@ FLASHMEM void OscTuneScreen::HandleEncoder(const UI::Event &event) {
   if (view_ != View::SETUP || event.control != OC::CONTROL_ENCODER_R || !event.value) return;
   const int dir = event.value > 0 ? 1 : -1;
   busy_ = false;
+  confirm_clear_ = false;
   if (!editing_) {
     const int c = (int)cursor_ + dir;
     cursor_ = (uint8_t)(c < 0 ? 0 : c >= ROW_COUNT ? ROW_COUNT - 1 : c);
@@ -225,7 +247,7 @@ FLASHMEM void OscTuneScreen::Draw() const {
     const char *foot_r = "R EDIT";
     if (editing_) foot_r = "R DONE";
     else if (cursor_ == ROW_START) foot_r = "R START";
-    else if (cursor_ == ROW_CLEAR) foot_r = Tuned() ? "R CLEAR" : nullptr;
+    else if (cursor_ == ROW_CLEAR) foot_r = !Tuned() ? nullptr : confirm_clear_ ? "R SURE?" : "R CLEAR";
     Chrome("TUNE", "IN L", "L BACK", foot_r);
 
     static const char *const labels[ROW_COUNT] = {"Output", "Scale", "Start", "Clear"};
@@ -245,6 +267,9 @@ FLASHMEM void OscTuneScreen::Draw() const {
     }
     if (busy_) {
       PrintAt(2, RowY(4), BusyText());
+    } else if (confirm_clear_) {
+      snprintf(b, sizeof b, "Clear %c tuning?", OscTuneGlue::OutLetter(label_));
+      PrintAt(2, RowY(4), b);
     } else {
       const int phys = OutPhys(label_);
       OscTuneGlue::StateText(b, sizeof b, label_,
@@ -274,9 +299,10 @@ FLASHMEM void OscTuneScreen::Draw() const {
   }
 
   if (view_ != View::RESULT) return;
-  Chrome(b, scale, nullptr, "R OK");
+  const bool done = run_.phase() == OscTune::Phase::DONE;
+  Chrome(b, scale, "L BACK", done ? "R SETUP" : "R RETRY");
   const OscTune::Outcome &o = run_.outcome();
-  if (run_.phase() == OscTune::Phase::DONE) {
+  if (done) {
     OscTuneGlue::SpanText(b, sizeof b, o.first, o.last);
     PrintAt(2, RowY(0), b);
     PrintAt(2, RowY(1), "Saved");
