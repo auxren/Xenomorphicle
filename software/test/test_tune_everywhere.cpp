@@ -66,6 +66,14 @@ int main() {
   check(has(slurp("../src/apps/CalRoutinePorts.cpp"), "ch.valid = false;"), "Cal Routine ResetAutotune invalidates");
   check(has(slurp("../src/OC_autotuner.h"), "global_settings.autotune_calibration_data.Reset();"),
         "autotuner long-press reset invalidates");
+  // Calibr8or decides its own scale_factor compensation per written output
+  {
+    const std::string c8 = slurp("../src/apps/Calibr8or.h");
+    check(has(c8, "if ( !io_settings().autotune_data_enabled(ch) )\n                output_cv"),
+          "Calibr8or: tracking compensation follows the output being written");
+    check(!has(c8, "if ( !io_settings().autotune_data_enabled(sel_chan) )\n                output_cv"),
+          "Calibr8or: not the selected channel");
+  }
   // References runs its measurement uncorrected
   check(has(slurp("../src/apps/References.h"), "set_tune_optout(optout)"),
         "References opts the output being autotuned out");
