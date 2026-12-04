@@ -308,6 +308,16 @@ public:
     }
     #if defined(__IMXRT1062__) && defined(ARDUINO_TEENSY41)
       if (DAC8568_Uses_SPI) {
+        // The DAC8568 is powered by the case, the Teensy also by USB. A case
+        // power cycle with USB in resets the DAC with its internal reference
+        // OFF (all CV outs at 0 V) while the Teensy runs on, and the boot-time
+        // DAC8568_Vref_enable() never runs again. Re-assert it about once a
+        // second; writing the same reference setting again is a no-op. Same
+        // 32-bit frame as the channel writes below, one more FIFO word.
+        if (++vref_ticks_ >= kVrefRefreshTicks) {
+          vref_ticks_ = 0;
+          dac8568_raw_write(0x08000001);  // internal Vref on, static mode
+        }
         if (DAC_is_inverted) {
           dac8568_set_channel(0, values_[0]);
           dac8568_set_channel(1, values_[1]);
@@ -366,6 +376,10 @@ private:
   static uint16_t held_values_[DAC_CHANNEL_COUNT];
   static uint16_t history_[DAC_CHANNEL_COUNT][kHistoryDepth];
   static volatile size_t history_tail_;
+#if defined(__IMXRT1062__) && defined(ARDUINO_TEENSY41)
+  static constexpr uint16_t kVrefRefreshTicks = 16384;  // ~1 s at the 16.7 kHz core ISR
+  static uint16_t vref_ticks_;
+#endif
 };
 
 }; // namespace OC

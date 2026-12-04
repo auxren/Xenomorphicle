@@ -152,6 +152,11 @@ uint16_t DAC::history_[DAC_CHANNEL_COUNT][DAC::kHistoryDepth];
 /*static*/ 
 volatile size_t DAC::history_tail_;
 
+#if defined(__IMXRT1062__) && defined(ARDUINO_TEENSY41)
+/*static*/
+uint16_t DAC::vref_ticks_ = 0;
+#endif
+
 } // namespace OC
 
 void DAC8565::Write(uint32_t cmd, uint32_t data) {
