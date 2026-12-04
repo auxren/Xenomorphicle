@@ -137,5 +137,15 @@ inline uint32_t Backoff(uint32_t &state) {
 
 inline uint32_t AlfPauseMs(uint32_t &seed) { return kAlfPauseMs + Backoff(seed); }
 
+// Stale LPI2C master FIFO-error flag (MSR bit 12, write-1-to-clear).
+// Teensy's TwoWire::endTransmission() returns 5 the moment it sees FEF in its
+// loop and never clears it; a stale FEF from an earlier transfer can make a
+// frame return 5 without touching the wire (bench1204b). Only FEF is cleared:
+// ALF/NDF/PLTF are left alone because etx() classifies the result from them
+// after the call and the diagnostics (`b`) show them; Wire's wait_idle()
+// already clears 0x7F00 on its normal path. BBF/MBF are read-only status.
+static constexpr uint32_t kMsrFef = 1u << 12;
+inline uint32_t StaleMsrClearMask(uint32_t msr) { return msr & kMsrFef; }
+
 }  // namespace BusRelease
 #endif  // BUS_RELEASE_H_
