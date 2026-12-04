@@ -288,3 +288,121 @@ Or clear `backoff_until_ms` once it has passed, and treat 0 as "none".
 
 * `alf_limbo` and `backoff_until_ms` are touched only from loop context (`etx`, `bus_stuck_check`, `bus_stuck_recover`, `tx_gate_open`). No ISR access, so no race.
 * Nothing in the diff touches PhzConfig, the boot order or flash writes.
+
+---
+
+# Re-review: c493fe30 (`git diff 6dbd1ddd c493fe30`), scoped to H1, H2, H3/M1 and the micros() hazard
+
+Done 2026-12-03 on the host. No files edited, no hardware touched.
+
+Checks:
+
+* `pio run -e T41_console` at c493fe30 succeeds. RAM1 still has 82624 B free for local variables. `etx` is still in ITCM and grew to 458 B.
+* `test_bus_release.cpp` passes: 2034 checks, 0 failures.
+
+## Verdict
+
+| Item | Status |
+|------|--------|
+| H1 | Fixed |
+| H2 | Fixed |
+| micros() hazard | Fixed |
+| card_serving move | No issue |
+| H3 | Fixed, if SBF behaves as assumed |
+| M1 | Mostly closed, with two narrow gaps. Neither blocks merging. Both are one-line hardenings. |
+
+The open question is SBF. Nothing in the repo or in the bench evidence shows that SBF stays 0 while a foreign 0x50 transfer runs. That has to be confirmed (a bench capture, or the i.MX RT1062 RM text) before M1 can be called closed.
+
+## H1: fixed
+
+* `PresetBus.cpp` stage 2 now writes `GPIO6_DR_SET = CORE_PIN18_BITMASK | CORE_PIN19_BITMASK` before the two `pinMode` calls.
+* Pins 18/19 are GPIO6 bits 17/16, and the matching set register is GPIO6_DR_SET (`core_pins.h:77-78, 202-203`).
+* This is the same order as `force_clock()` (`WireIMXRT.cpp:240-245`).
+* The latch is 1 when `pinMode` switches the mux, so the pins come up released. There is no START.
+* The `digitalWrite` calls that rewrote the pad register are gone.
+
+## H2: fixed
+
+* `BusRelease::Window` compares the unsigned elapsed time `now - t0 < len` and sets `len = 0` once that is false.
+* A window that was never started never blocks. `test_window` covers that case at `0x80000000`, across the wrap, and far in the future.
+* Residual (Low, harmless): if `Active()` is not called for 49.7 days after a `Start()`, the first call can report a spurious ≤9 ms hold. In practice `tx_gate_open` calls it every pass.
+* `Start`, `Active` and the `len` read in DebugDump all run in loop context. There is no ISR access.
+
+## micros() hazard: fixed
+
+* The wait is now bounded by `ARM_DWT_CYCCNT - c0 < (F_CPU_ACTUAL / 1000000) * 3000`.
+* **CYCCNT is enabled at boot, before `setup()`.** `configure_systick()` sets `ARM_DEMCR |= ARM_DEMCR_TRCENA; ARM_DWT_CTRL |= ARM_DWT_CTRL_CYCCNTENA;` (`cores/teensy4/startup.c:240-241`). `micros()` itself depends on that counter (`delay.c:114`).
+* Overflow:
+  * at 600 MHz the bound is 1.8M cycles; at 1 GHz, 3M. Both are far below 2^32;
+  * the unsigned subtraction handles the counter's 7 s wrap;
+  * `F_CPU_ACTUAL` is read at run time, so a CPU clock change is followed.
+
+## card_serving move: no issue
+
+* There is one definition, now at `PresetBus.cpp:83`, still `static volatile bool`.
+* The ISR and all other users are below it. It builds.
+
+## H3 / M1: the new limbo gate
+
+The gate is `BBF still set after 3 ms && (e.alf_ssr & SBF) && !card_serving`. In limbo, `bus_stuck_check` skips the `last_rx_ms` and `xfer` holdoffs and keeps only `slave_active`.
+
+**H3: fixed, if SBF behaves as assumed.**
+
+* In the busstuck3 case, `alf_ssr = 03005004`, so SBF (bit 24) is set and limbo is entered.
+* The first over-threshold pass, at about 50 ms, sees the collision's own ISR traffic in `slave_active`. The second, at about 100 ms, recovers.
+* Expect about 50–100 ms, as the caller says.
+
+### Is SBF the right discriminator? Better than GCF, but its negative case is unverified
+
+The sticky flags rule out GCF and AVF:
+
+* In GC-only mode the ISR reads SASR only when `card_serving` (`:197-198`). So AVF (bit 2), AM0F (bit 12) and GCF (bit 14) stay set after the first GC frame.
+* The idle baseline `00005004` shows exactly that. It appears 10 times in `docs/bench-evidence`.
+* So GCF and AVF tell nothing about the winner. You were right to reject GCF.
+
+What the bench data does and does not show about SBF:
+
+* **The positive case is verified.** The only SBF=1 samples are the stuck ones, `03005004`: 7 for `ssr` and 3 for `ssr_s1`.
+* **The negative case is not.** No capture anywhere in the evidence shows SSR during a foreign non-GC transfer, with BBF=1 and our slave unaddressed.
+* From memory of the LPI2C RM (not checked here): SBF is set from an address match until the next STOP or repeated START. If that is right, SBF is a correct "our slave is inside the current transaction" bit.
+* If SBF instead follows any START, as BBF does, then it is set during every foreign 0x50 transfer too, and M1 is fully reopened.
+* **This needs a bench capture or the RM page before calling M1 closed.** A cheap capture: while card serving is off, print SSR in a tight loop during a WPM-to-module 0x50 transfer.
+
+### Can SBF be set when our slave is NOT in the winner's transfer?
+
+Assuming SBF is match-based, there are three ways.
+
+1. **The sample is taken at the wrong moment (Low).**
+   * `e.alf_ssr` is read immediately after the ALF return (`:105`), *before* the 3 ms wait. The limbo decision then uses that old sample.
+   * The tight BBF poll can miss a STOP/START pair while an ISR preempts it. CORE runs at 16.67 kHz and other ISRs can take tens of µs; the bus-free time is only about 5 µs.
+   * The bus can therefore end the GC frame and start a new, non-GC transfer inside the wait, while the decision still says "GC".
+   * **Fix:** decide on `LPI2C1_SSR` read *after* the wait. Also require that no SDF was stamped during the wait: take a copy of `last_stop_us` before the wait and check that it did not change.
+2. **Our slave wedged from an earlier transaction.** This is the busstuck2 H4 shape: SBF with RDF and RXSTALL holding SCL. Fast recovery is right there, because the stuck party is us. Not a defect.
+3. **Address arbitration.** It cannot produce a false SBF.
+   * If our frame addresses 0x00, a non-GC address cannot beat it, because 0x00 wins at the first bit. So any winner against our GC frame is itself GC.
+   * If our 0x50 probe loses, it is either to a GC frame (our slave matches, and SBF is correct) or to a lower non-GC address (our slave does not match, and SBF=0 if match-based).
+   * `!card_serving` excludes the 0x50/0x51 match. That is correct.
+
+### New: skipping the `xfer` 5 s holdoff in limbo reopens a narrow M1 path (Low-Medium)
+
+* Limbo is cleared only when a `bus_stuck_check` pass reads BBF clear (`:1579`).
+* Suppose the GC winner is a manager's BACKUP/RESTORE command. It finishes, and the module's 0x50 transfer STARTs before the next loop pass samples the idle gap (a loop stall of a few ms is enough).
+* Then limbo carries into the 0x50 transfer, and the 5 s `xfer` holdoff was skipped, although it exists for exactly this.
+* `slave_active` sees nothing, because the transfer is 0x50. If BBF stays set for about 50–100 ms without a sampled gap, recovery cuts the backup.
+* The rationale "the holdoffs would only re-arm on the collision's own frame" is true for `last_rx_ms`, but not for `xfer`:
+  * A stalled winner never completes, so it is never parsed and never stamps `Bus200eLastTransferMs()`.
+  * A winner that does complete and stamps it is exactly the BACKUP/RESTORE case above.
+* Keeping the `xfer` test in limbo costs nothing in the 272e case.
+* **Fix (either one):**
+  * keep `(xfer && now - xfer < 5000)` in the limbo branch; or
+  * clear `alf_limbo` when the slave ISR stamps a STOP after the ALF. In `bus_stuck_check`, `if (alf_limbo && last_stop_us != stop_at_alf) alf_limbo = false;`. Any STOP means the winner's frame ended.
+  * The second also covers the missed-gap case in point 1 above.
+
+## Summary for the caller
+
+* **H1, H2 and micros(): done, no new defects.** CYCCNT is on from reset (`startup.c:240-241`).
+* **H3: done**, provided SBF means "this slave is addressed in the current transaction".
+* **M1: two Low/Low-Medium gaps remain:**
+  * the stale `alf_ssr` sample (decide on SSR after the wait, and on no STOP during it);
+  * the dropped `xfer` holdoff (keep it, or clear limbo on any post-ALF STOP).
+* **One unverified premise:** that SBF is 0 during foreign 0x50 transfers. Confirm on the bench or in the RM.

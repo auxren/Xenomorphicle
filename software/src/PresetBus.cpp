@@ -82,7 +82,7 @@ static volatile uint32_t last_stop_us = 0;
 static BusRelease::Window backoff;
 static volatile bool card_serving = false;  // declared here: etx() reads it
 static uint32_t backoff_seed = 0;
-static bool alf_limbo = false;
+static volatile bool alf_limbo = false;  // ISR clears it on any STOP
 static uint32_t alf_clean = 0, alf_limbo_n = 0;
 
 static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
@@ -115,7 +115,7 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
         if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
           ++alf_clean;
           last_stop_us = micros() | 1;
-        } else if ((e.alf_ssr & LPI2C_SSR_SBF) && !card_serving) {
+        } else if ((LPI2C1_SSR & LPI2C_SSR_SBF) && !card_serving) {
           // Our GC-only slave is inside the winner's transfer, so the winner
           // is a general-call frame (a 272e frame, ~1 ms), never a 0x50
           // card transfer our slave cannot see: safe to recover fast.
@@ -279,7 +279,10 @@ static void lpi2c1_slave_isr() {
     }
     card_tx_open = false;
     stats.stops++;
-    if (status & LPI2C_SSR_SDF) last_stop_us = micros() | 1;
+    if (status & LPI2C_SSR_SDF) {
+      last_stop_us = micros() | 1;
+      alf_limbo = false;  // the winner finished: whatever comes next is a new transfer
+    }
   }
   // Slave transmit: normally only card_addr7 reads request TX data, but a
   // malformed/glitched read at another matched address would leave TDF
@@ -1615,12 +1618,15 @@ static inline void bus_stuck_check() {
   const bool slave_active = (isr_now != seen_isr);
   seen_isr = isr_now;
   const uint32_t xfer = Bus200eLastTransferMs();
-  // Post-ALF limbo (the winner was a general-call frame our slave is inside,
-  // see etx): the RX and transfer holdoffs would only re-arm on the
-  // collision's own frame, so only ISR activity counts as "busy". The first
-  // pass sees the collision's ISR traffic, the next (50 ms on) recovers.
-  if (slave_active || (!alf_limbo && (now - last_rx_ms < 3000
-      || (xfer && now - xfer < 5000)))) {
+  // Post-ALF limbo (the winner is a general-call frame our slave is still
+  // inside, see etx): the 3 s RX holdoff would only re-arm on the
+  // collision's own frame, so it is skipped. The first pass sees the
+  // collision's ISR traffic, the next (50 ms on) recovers.
+  // The 5 s transfer holdoff stays even in limbo: a stalled winner is never
+  // parsed, so it cannot arm it, but a manager's BACKUP/RESTORE command that
+  // won can -- and its 0x50 transfer is invisible to our slave.
+  if (slave_active || (!alf_limbo && now - last_rx_ms < 3000)
+      || (xfer && now - xfer < 5000)) {
     bbf_since_ms = now;  // busy, not stuck
     return;
   }
