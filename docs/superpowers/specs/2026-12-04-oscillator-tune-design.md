@@ -67,6 +67,11 @@ oscillator's audio goes into the Xeno's **IN L**.
   (`apps/LinnStrumentApp.h:145-153`).
 - 1.2 V/oct is applied by the app's own math (×6/5), so the output scaling
   stays 1 V/oct; the autotune targets must match what the oscillator gets.
+- **Amendment (Rulings 7, 8; final review):** the line above is superseded.
+  The Xenomorpher's pitch path is natively 1.2 V/oct: a table point is 1.2 V
+  apart (`octave_mv=1200`). The LinnStrument app's 1.2 V/oct is that native
+  scale (×1) and its 1 V/oct is ×5/6. Tune targets `point_mv / osc_mv_per_oct`
+  octaves per point (1 for a Buchla oscillator, 1.2 for a 1 V/oct one).
 
 ## Approaches
 
@@ -104,6 +109,11 @@ oscillator's audio goes into the Xeno's **IN L**.
   corrects those points. Outside that span the table **continues at the
   slope of the nearest tuned octave**, so there is no step at the edge. The
   screen reports the span it tuned (e.g. "tuned 1.2 V - 8.4 V").
+  *Amendment (Ruling 10):* an edge of the span that cannot be tuned (the top
+  point, or the point just above the base, fails to converge or its code
+  would clamp at 0 or 65535) is dropped and the span shrinks, keeping at
+  least two points; a point inside the span that cannot converge still fails.
+  One bad reading while converging is retried once before "no signal".
 - **Reference**: the lowest point of the usable span sets the base
   frequency; each higher point is converged to base × target ratio. (The
   absolute tuning stays the oscillator's own knob.)

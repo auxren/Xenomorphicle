@@ -19,6 +19,7 @@
 - IN L is selected on the counter only during a run. It is deselected at the end, on abort and when the app suspends.
 - On the Xenomorpher, `DAC::kOctaveZero == 0` and `OCTAVES == 10`, so table point k is k volts, 0..10 V, 11 points.
 - 1.2 V/oct targets: point k is aimed at base × 2^((k − base_point) / 1.2). For 1 V/oct: 2^(k − base_point).
+- **Amendment (Rulings 7, 8; final review):** the two lines above are superseded. On the Xenomorpher a table point is 1.2 V apart (`octave_mv=1200`, `CalRoutineMath.h` `kNodeMv`), so point k is k × 1.2 V and the pitch path is natively 1.2 V/oct. OscTune takes the spacing (`point_mv`): each point targets `point_mv / osc_mv_per_oct` octaves above the one before (1 for a 1.2 V/oct oscillator, 1.2 for a 1 V/oct one). In the LinnStrument app, 1.2 V/oct is the native scale (×1) and 1 V/oct is ×5/6.
 - UI and storage code is FLASHMEM. Nothing new runs in the audio ISR or the core ISR. `DAC::Hold` is the only path to the output.
 - 128×64 screens follow the house grammar. Run the ux-reviewer on new screens.
 - Host tests must pass `software/test/run-host-tests.sh` with `-Wall -Werror` (CI uses GCC).
