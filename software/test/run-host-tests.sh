@@ -153,6 +153,7 @@ suite test_scope_fmt
 suite test_fwcard_screen
 suite test_xy_chord
 suite test_bus_release
+suite test_bus_thru_defaults
 suite test_tune_store
 suite test_osc_tune
 suite test_osc_tune_glue
