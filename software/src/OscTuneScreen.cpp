@@ -96,7 +96,8 @@ FLASHMEM void OscTuneScreen::Start() {
   confirm_clear_ = false;
   phys_ = (int8_t)OutPhys(label_);
   // The gate is the counter's own setting and outlives Select/Deselect (the
-  // console can leave it SLOW): the run uses FAST and puts the old one back.
+  // console can leave it SLOW): the run picks its own per point and EndRun
+  // puts the old one back, whichever it was.
   slow_gate_ = ScopeFreqSvc::GetGate() == ScopeFreqSvc::Gate::SLOW;
   have_hz_ = false; last_hz_ = 0;
   avg_.Reset();
@@ -127,7 +128,7 @@ FLASHMEM void OscTuneScreen::EndRun() {
   if (holding_) { OC::DAC::Release(phys_); holding_ = false; }
   if (selected_) {
     ScopeFreqSvc::Deselect();
-    if (slow_gate_) ScopeFreqSvc::SetGate(ScopeFreqSvc::Gate::SLOW);
+    ScopeFreqSvc::SetGate(slow_gate_ ? ScopeFreqSvc::Gate::SLOW : ScopeFreqSvc::Gate::FAST);
     slow_gate_ = false;
     selected_ = false;
   }

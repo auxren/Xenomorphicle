@@ -3,6 +3,9 @@
 #include <cstdint>
 #include <cstring>
 #include <cmath>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include "../src/OscTuneGlue.h"
 
 using namespace OscTuneGlue;
@@ -386,6 +389,21 @@ static void test_texts() {
   CHECK(eq(ScaleText((uint8_t)OscTune::Scale::V1_2), "1.2 V/oct"));
 }
 
+// EndRun must put back exactly the gate the user had (FAST or SLOW) on every
+// exit path; they all go through EndRun. Checked as source text.
+static void test_end_run_restores_either_gate() {
+  std::ifstream f("../src/OscTuneScreen.cpp");
+  std::stringstream ss; ss << f.rdbuf();
+  const std::string src = ss.str();
+  CHECK(!src.empty());
+  CHECK(src.find("SetGate(slow_gate_ ? ScopeFreqSvc::Gate::SLOW : ScopeFreqSvc::Gate::FAST)") != std::string::npos);
+  CHECK(src.find("if (slow_gate_) ScopeFreqSvc::SetGate") == std::string::npos);  // the old SLOW-only restore
+  // every way out of a run goes through EndRun: Close, Abort (L), FAILED/IDLE, Commit
+  size_t n = 0;
+  for (size_t p = 0; (p = src.find("EndRun();", p)) != std::string::npos; ++p) ++n;
+  CHECK(n >= 4);
+}
+
 int main() {
   test_reading_needs_ok_and_low_sigma();
   test_pacer_waits_for_settle_then_a_newer_result();
@@ -401,6 +419,7 @@ int main() {
   test_old_single_reading_fails_the_drift_test();
   test_noisy_point_beyond_tolerance_is_not_ok();
   test_averager_window_and_failures();
+  test_end_run_restores_either_gate();
   test_low_frequency_selects_the_slow_gate();
   test_slow_gate_point_timing();
   test_texts();
