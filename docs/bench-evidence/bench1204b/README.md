@@ -22,5 +22,5 @@ q5E, q5C, q28 with the capture armed (q*-dump/decoded). q5E/q5C are general-call
 module ACKs together (3-13 mV, same as the GC aggregate); q28 went to 0x50 and was NACKed. No
 single-module low level was obtained, and no module replied within the 1 ms record. [inferred] The
 ~300 mV holder fits a 3.3 V device behind its own FET shifter (the Xeno itself reads 166 mV) better
-than a 5 V C8051 pulling directly: the 251e (AVR32) is the first candidate. Needs a capture of one
+than a 5 V C8051 pulling directly: [withdrawn by docs/bench-evidence/g251e: not the 251e]. Needs a capture of one
 module transmitting alone.
