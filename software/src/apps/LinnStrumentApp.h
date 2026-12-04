@@ -713,12 +713,16 @@ FLASHMEM void AppLinnStrument::DrawPlay() const {
   Footer(b);
 }
 
-// Output o's tune state: 0 untuned, '*' tuned, '!' tuned at the other scale
-// than the app's Pitch scale. Indexed by the physical DAC channel, as the
+// Output o's tune state: 0 when its Tune table is not applied, '*' applied,
+// '!' applied but made at the other scale than the app's Pitch scale. Marked
+// only where ForceScaling turns the correction on (tuned, Pitch/Note/Bend in
+// this mode, not taken by the clock bridge): a gate output on a tuned channel
+// is uncorrected and gets no mark. Indexed by the physical DAC channel, as the
 // tables are (OscTuneScreen.cpp).
 FLASHMEM uint8_t AppLinnStrument::TuneMark(uint8_t o) const {
   const int phys = CalRoutinePorts::PanelOutPhys(o);
-  if (!OC::global_settings.autotune_calibration_data.channels[phys].is_valid()) return 0;
+  const bool tuned = OC::global_settings.autotune_calibration_data.channels[phys].is_valid();
+  if (!linn::UsesTuneCorrection(settings_, o, tuned) || Overridden(o)) return 0;
   const uint8_t at = OC::autotune_scale[phys];
   const uint8_t want = (uint8_t)(settings_.scale_1v2 ? OscTune::Scale::V1_2 : OscTune::Scale::V1);
   return (at != 0 && at != want) ? '!' : '*';
