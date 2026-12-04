@@ -74,6 +74,17 @@ int main() {
     check(!has(c8, "if ( !io_settings().autotune_data_enabled(sel_chan) )\n                output_cv"),
           "Calibr8or: not the selected channel");
   }
+  // Captain: outputs not carrying note pitch opt out, derived every tick
+  {
+    check(OC::TuneOptoutFromPitchBits(0x05, 8) == 0xFAu, "pitch bits 0,2 keep correction, others opt out");
+    check(OC::TuneOptoutFromPitchBits(0xFF, 8) == 0u, "all pitch => no opt-out");
+    check(OC::TuneOptoutFromPitchBits(0, 4) == 0xFu, "no pitch => all opt out");
+    check(OC::TuneOptoutFromPitchBits(0x1FF, 8) == 0u, "bits beyond count ignored");
+    const std::string cap = slurp("../src/apps/CaptainMIDI.h");
+    check(has(cap, "if (map.IsPitch()) pitch_bits |= 1u << ch;"), "Captain collects pitch outputs");
+    check(has(cap, "set_tune_optout(\n            OC::TuneOptoutFromPitchBits(pitch_bits, DAC_CHANNEL_COUNT))"),
+          "Captain sets the opt-out mask from the live map in Controller");
+  }
   // References runs its measurement uncorrected
   check(has(slurp("../src/apps/References.h"), "set_tune_optout(optout)"),
         "References opts the output being autotuned out");

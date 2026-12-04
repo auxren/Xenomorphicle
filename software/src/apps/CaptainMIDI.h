@@ -27,6 +27,7 @@
 #pragma once
 
 #include "PresetEngine.h"
+#include "../TuneCorrection.h"
 #include "RtStats.h"
 
 static constexpr int MIDI_SETUP_COUNT = 4;
@@ -425,6 +426,7 @@ public:
         frame.MIDIState.ProcessOutputs(frame);
 
         // set CV outputs from MIDI mappings
+        uint32_t pitch_bits = 0;
         for (int ch = 0; ch < DAC_CHANNEL_COUNT; ch++)
         {
             // Handle clock timing
@@ -441,7 +443,14 @@ public:
             // --corrected). ViewOut returns raw output for non-pitch maps
             // and is a plain multiply, safe at 16.67kHz.
             Out(ch, map.ViewOut());
+            if (map.IsPitch()) pitch_bits |= 1u << ch;
         }
+        // Only note-pitch outputs keep the Tune correction; gates, triggers,
+        // clocks, velocity, aftertouch, bend and CC outputs opt out. Derived
+        // from the live map every tick (before IO::Write), so SysEx, the UI,
+        // learn, setup switches, restore and Resume all follow with no hook.
+        mutable_io_settings().set_tune_optout(
+            OC::TuneOptoutFromPitchBits(pitch_bits, DAC_CHANNEL_COUNT));
     }
 
     void View() const;

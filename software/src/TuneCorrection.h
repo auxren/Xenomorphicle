@@ -15,4 +15,11 @@ inline bool TuneCorrectionApplies(bool table_valid, uint32_t optout_mask, int ph
   return table_valid && !((optout_mask >> phys) & 1u);
 }
 
+// Opt-out mask for an app that knows which of its first `count` physical
+// outputs carry note pitch (bit set in pitch_bits): every other output opts out.
+inline uint32_t TuneOptoutFromPitchBits(uint32_t pitch_bits, int count) {
+  const uint32_t all = (count >= 32) ? 0xFFFFFFFFu : ((1u << count) - 1u);
+  return ~pitch_bits & all;
+}
+
 }  // namespace OC
