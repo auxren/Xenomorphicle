@@ -260,6 +260,19 @@ inline void SetPitchTo(Settings& s, uint8_t bus) {
 
 // Stored layouts from before bend got its own output: the retired Slide
 // becomes Pitch. Call after loading, before validating.
+// Whether a tuned output uses its oscillator Tune table (the o_C "Auto"
+// tuning). The table corrects pitch, so only the pitch-like functions take it:
+// on a gate, pressure or fader output it would only bend the level.
+inline bool TunedFnUsesCorrection(uint8_t fn) {
+  return fn == FN_PITCH || fn == FN_NOTE || fn == FN_BEND;
+}
+
+// Output `out` (panel order, 0..7) in the current mode: tuned and pitch-like.
+inline bool UsesTuneCorrection(const Settings& s, uint8_t out, bool tuned) {
+  if (!tuned || out >= kOutputs || s.mode >= MODE_COUNT) return false;
+  return TunedFnUsesCorrection(s.layout[s.mode][out].fn);
+}
+
 inline void MigrateLegacy(Settings& s) {
   for (uint8_t m = 0; m < MODE_COUNT; ++m)
     for (uint8_t o = 0; o < kOutputs; ++o)

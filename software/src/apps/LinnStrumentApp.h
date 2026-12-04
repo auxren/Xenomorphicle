@@ -162,17 +162,22 @@ FLASHMEM bool AppLinnStrument::io_settings_allowed() const { return false; }
 
 FLASHMEM void AppLinnStrument::ForceScaling() {
   // The engine already scales its values (LinnEngine.h: 1536 units an octave
-  // are 1.2 V on this hardware), so no output gets a further scaling. Each
-  // output uses its oscillator Tune table when it has a valid one, else the
-  // Cal Routine table. Settings are indexed by the physical DAC channel, the
-  // same index as the tables (IO::Write, DAC::PitchToScaledDAC).
+  // are 1.2 V on this hardware), so no output gets a further scaling.
   OC::IOSettings &io = mutable_io_settings();
-  for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
+  for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch)
     io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_SCALING, ch),
                    OC::VOLTAGE_SCALING_1V_PER_OCT);
-    const bool tuned = OC::global_settings.autotune_calibration_data.channels[ch].is_valid();
-    io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_TUNING, ch),
-                   tuned ? 1 : 0);   // 1 = "Auto", 0 = "Dflt"
+  // An output uses its oscillator Tune table only when it is tuned and carries
+  // Pitch, Note or Bend in the current mode (and the clock bridge has not taken
+  // it); else the Cal Routine table. The layout is in panel order, the setting
+  // and the table by physical DAC channel (IO::Write, DAC::PitchToScaledDAC).
+  // Re-run on every change of mode, layout or clock outputs.
+  for (uint8_t o = 0; o < linn::kOutputs; ++o) {
+    const int phys = CalRoutinePorts::PanelOutPhys(o);
+    const bool tuned = OC::global_settings.autotune_calibration_data.channels[phys].is_valid();
+    const bool use = !Overridden(o) && linn::UsesTuneCorrection(settings_, o, tuned);
+    io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_TUNING, phys),
+                   use ? 1 : 0);   // 1 = "Auto", 0 = "Dflt"
   }
 }
 
@@ -192,6 +197,7 @@ FLASHMEM void AppLinnStrument::RequestRelease() {
 FLASHMEM void AppLinnStrument::SetMode(linn::Mode m) {
   settings_.mode = m;
   RequestReset();   // Engine caches mode and voice count
+  ForceScaling();   // outputs change function with the mode
 }
 
 FLASHMEM void AppLinnStrument::Init() {
@@ -953,6 +959,7 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       }
       const uint8_t lim = ArgLimit(a.fn);
       if (a.arg >= lim) a.arg = lim - 1;
+      ForceScaling();   // a Pitch output may have become a Gate, or back
     } else {
       a.arg = (uint8_t)clampi((int)a.arg + dir, 0, (int)ArgLimit(a.fn) - 1);
     }
@@ -985,6 +992,7 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       default: clock_.linn_div = (uint8_t)clampi((int)clock_.linn_div + dir, 0, 2); break;
     }
     SnapOutputsCursor();
+    ForceScaling();   // the clock bridge takes or frees outputs
   }
 }
 

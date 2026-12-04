@@ -503,6 +503,26 @@ static void test_set_pitch_to_leaves_outputs() {
   CHECK(s.pitch_bus == 0);
 }
 
+// Ruling 9: an output uses its oscillator Tune table (Tuning = Auto) only when
+// it is tuned AND carries a pitch-like function in the current mode.
+static void test_tune_correction_only_on_pitch_outputs() {
+  Settings s = mk(MODE_MONO);                         // A Pitch, B Gate, H Bend
+  CHECK(UsesTuneCorrection(s, 0, true));              // tuned A on Pitch: Auto
+  CHECK(!UsesTuneCorrection(s, 1, true));             // tuned B on Gate: Dflt
+  CHECK(!UsesTuneCorrection(s, 0, false));            // untuned A on Pitch: Dflt
+  CHECK(UsesTuneCorrection(s, 7, true));              // tuned H on Bend: Auto
+  s.layout[MODE_MONO][5] = Assign{FN_NOTE, 0};
+  CHECK(UsesTuneCorrection(s, 5, true));              // Note is pitch too
+  s.mode = MODE_FADERS;                               // A becomes a Fader: Dflt
+  CHECK(s.layout[MODE_FADERS][0].fn == FN_FADER);
+  CHECK(!UsesTuneCorrection(s, 0, true));
+  CHECK(!UsesTuneCorrection(s, 8, true));             // out of range
+  CHECK(TunedFnUsesCorrection(FN_PITCH) && TunedFnUsesCorrection(FN_NOTE) &&
+        TunedFnUsesCorrection(FN_BEND));
+  CHECK(!TunedFnUsesCorrection(FN_GATE) && !TunedFnUsesCorrection(FN_PRESSURE) &&
+        !TunedFnUsesCorrection(FN_FADER) && !TunedFnUsesCorrection(FN_OFF));
+}
+
 int main() {
   test_set_pitch_to_leaves_outputs();
   test_migrate_legacy_slide();
@@ -525,6 +545,7 @@ int main() {
   test_cc123_cc120_release_channel();
   test_default_layouts_match_spec();
   test_pitch_1v2_scaling();
+  test_tune_correction_only_on_pitch_outputs();
   test_pitch_clamps();
   test_pitch_includes_bend();
   test_note_output_ignores_bend();
