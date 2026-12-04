@@ -20,6 +20,12 @@ struct Sim {
   double vmin = -1e9, vmax = 1e9;
   int noisy_point = -1; double noise_cents = 0; bool flip = false;
   bool stuck = false; long silent_after = -1; long reads = 0;
+  // Reads drop_from .. drop_from + drop_n - 1 (1-based) are not ok: a dropout.
+  long drop_from = -1, drop_n = 0;
+  // Codes within 0.6 point of stuck_point give one fixed pitch, 60 cents sharp.
+  int stuck_point = -1;
+  // Codes below 0.25 point read low_oct octaves off the line (a bad base).
+  double low_oct = 0;
   double Point(uint16_t code) const { return ((double)code - 1000.0) / 6000.0; }
   double Volts(uint16_t code) const { return Point(code) * point_v; }
   Reading Read(uint16_t code) {
@@ -27,8 +33,12 @@ struct Sim {
     const double p = Point(code);
     const double v = Volts(code);
     if (p < vmin || p > vmax || (silent_after >= 0 && reads > silent_after)) return Reading{false, 0};
+    if (drop_from >= 0 && reads >= drop_from && reads < drop_from + drop_n) return Reading{false, 0};
     if (stuck) return Reading{true, f0};
+    if (stuck_point >= 0 && std::fabs(p - stuck_point) < 0.6)
+      return Reading{true, f0 * std::pow(2.0, stuck_point * point_v * gain / vpo + 0.05)};
     double oct = v * gain / vpo + curve * v * v;
+    if (p < 0.25) oct += low_oct;
     if (noisy_point >= 0 && std::fabs(p - noisy_point) < 0.02) {
       flip = !flip;
       oct += (flip ? 0.5 : -0.5) * noise_cents / 1200.0;
@@ -144,11 +154,60 @@ static void test_one_usable_point_fails_no_range() {
   CHECK(r.outcome().fail == Fail::NO_RANGE);
 }
 
-static void test_stuck_oscillator_fails_no_converge() {
+// Stuck everywhere: every bottom edge is dropped in turn until under 2 points
+// are left.
+static void test_stuck_oscillator_shrinks_to_no_range() {
   Sim s; s.stuck = true; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
   CHECK(r.phase() == Phase::FAILED);
+  CHECK(r.outcome().fail == Fail::NO_RANGE);
+}
+
+// A point inside the span that cannot converge still fails the run.
+static void test_mid_span_stuck_point_fails_no_converge() {
+  Sim s; s.stuck_point = 5; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  CHECK(r.phase() == Phase::FAILED);
   CHECK(r.outcome().fail == Fail::NO_CONVERGE);
-  CHECK(r.outcome().point == r.outcome().first + 1);
+  CHECK(r.outcome().point == 5);
+  CHECK(r.outcome().first == 0 && r.outcome().last == 10);
+}
+
+// Narrow octaves: the top point needs a code above 65535, so the span loses its
+// top point and the run still finishes; the dropped point is extrapolated.
+static void test_top_point_past_full_scale_shrinks_span() {
+  Sim s; s.gain = 0.9; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  const Outcome &o = r.outcome();
+  CHECK(r.phase() == Phase::DONE);
+  CHECK(o.first == 0 && o.last == 9);
+  AllWithin1Cent(s, o, 1.0);
+  CHECK(o.table[10] == 65535);  // extrapolated past full scale: clamped
+}
+
+// The base reads 1.5 octaves low, so the point above it would need a code
+// below 0: the base is dropped and the next point becomes the base.
+static void test_bottom_point_clamp_drops_base() {
+  Sim s; s.low_oct = -1.5; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  const Outcome &o = r.outcome();
+  CHECK(r.phase() == Phase::DONE);
+  CHECK(o.first == 1 && o.last == 10);
+  AllWithin1Cent(s, o, 1.0);
+  CHECK((int)o.table[0] == (int)o.table[1] - ((int)o.table[2] - (int)o.table[1]));
+}
+
+// The scan takes kPoints * kScanReads readings; the next is the first CONVERGE one.
+static void test_one_bad_converge_reading_recovers() {
+  Sim s; s.gain = 1.03; s.drop_from = kPoints * kScanReads + 1; s.drop_n = 1;
+  Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  CHECK(r.phase() == Phase::DONE);
+  CHECK(r.outcome().first == 0 && r.outcome().last == 10);
+  AllWithin1Cent(s, r.outcome(), 1.0);
+}
+
+static void test_two_bad_converge_readings_fail_no_signal() {
+  Sim s; s.gain = 1.03; s.drop_from = kPoints * kScanReads + 1; s.drop_n = 2;
+  Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  CHECK(r.phase() == Phase::FAILED);
+  CHECK(r.outcome().fail == Fail::NO_SIGNAL);
+  CHECK(r.outcome().point == 1);
 }
 
 static void test_silence_mid_run_fails_cleanly() {
@@ -179,7 +238,12 @@ int main() {
   test_point_mv_1000();
   test_unstable_point_splits_span();
   test_one_usable_point_fails_no_range();
-  test_stuck_oscillator_fails_no_converge();
+  test_stuck_oscillator_shrinks_to_no_range();
+  test_mid_span_stuck_point_fails_no_converge();
+  test_top_point_past_full_scale_shrinks_span();
+  test_bottom_point_clamp_drops_base();
+  test_one_bad_converge_reading_recovers();
+  test_two_bad_converge_readings_fail_no_signal();
   test_silence_mid_run_fails_cleanly();
   test_abort_stops();
   printf("%d checks, %d failures\n", checks, fails);

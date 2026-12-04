@@ -10,6 +10,13 @@
 // is natively 1.2 V/oct). The oscillator takes 1200 mV (Scale::V1_2) or 1000 mV
 // (Scale::V1) per octave, so each point is point_mv / that many octaves above the
 // one before: whole octaves for a 1.2 V/oct oscillator on the Xenomorpher.
+//
+// An edge of the span that cannot be tuned is dropped rather than failing the
+// run (the top point may need a code past 65535): when the last point, or the
+// point just above the base, cannot converge or its code would clamp at 0 or
+// 65535, the span shrinks by that edge and the run goes on; under 2 points left
+// is NO_RANGE. A point inside the span that cannot converge still fails. A
+// CONVERGE reading that is not ok is retried once before NO_SIGNAL.
 #pragma once
 #include <stdint.h>
 #include "ScopeFreq.h"  // ScopeFreq::Log2, libm-free
@@ -42,6 +49,7 @@ class Run {
     for (int k = 0; k < kPoints; ++k) { plain_[k] = plain[k]; out_.table[k] = plain[k]; usable_[k] = false; scan_log_[k] = 0; }
     oct_per_point_ = (double)(point_mv ? point_mv : 1200) / ((s == Scale::V1) ? 1000.0 : 1200.0);
     out_.fail = Fail::NONE; out_.point = 0; out_.first = -1; out_.last = -1;
+    retried_ = false;
     phase_ = Phase::SCAN;
     pt_ = 0; code_ = plain_[0];
     ResetScanPoint();
@@ -107,7 +115,7 @@ class Run {
   // Start converging point k from plain[k], taking its scan reading as the first
   // measurement (it was a real reading at that very code).
   void BeginPoint(int k) {
-    pt_ = k; code_ = plain_[k]; passes_ = 0;
+    pt_ = k; code_ = plain_[k]; passes_ = 0; retried_ = false;
     Evaluate(scan_log_[k]);
   }
 
@@ -117,8 +125,38 @@ class Run {
   }
 
   void OnConverge(const Reading &r) {
-    if (!r.ok || !(r.hz > 0)) { Fail_(Fail::NO_SIGNAL, pt_); return; }
+    if (!r.ok || !(r.hz > 0)) {
+      // One bad reading (a dropout, a missed gate) gets one more try at the
+      // same code; two in a row is no signal.
+      if (!retried_) { retried_ = true; return; }
+      Fail_(Fail::NO_SIGNAL, pt_);
+      return;
+    }
+    retried_ = false;
     Evaluate(ScopeFreq::Log2(r.hz));
+  }
+
+  // pt_ cannot be tuned (no convergence, or its code would clamp). At an edge
+  // of the span, drop that edge and carry on; inside the span, fail.
+  void CannotTune() {
+    if (last_ - first_ + 1 <= 2) { Fail_(Fail::NO_RANGE, pt_); return; }
+    if (pt_ == last_) {
+      // Every point below the top is already tuned.
+      --last_; out_.last = (int8_t)last_;
+      Finish();
+      return;
+    }
+    if (pt_ == first_ + 1) {
+      // The base and the point above it cannot be made a step apart: drop the
+      // base, re-base on the next point (still at its plain code) and start
+      // the convergence over from there.
+      ++first_; out_.first = (int8_t)first_;
+      base_log_ = scan_log_[first_];
+      out_.table[first_] = plain_[first_];
+      BeginPoint(first_ + 1);
+      return;
+    }
+    Fail_(Fail::NO_CONVERGE, pt_);
   }
 
   void Evaluate(double measured_log) {
@@ -129,16 +167,15 @@ class Run {
       if (cents < kTolCents && cents > -kTolCents) {
         out_.table[pt_] = code_;
         if (pt_ >= last_) { Finish(); return; }
-        ++pt_; code_ = plain_[pt_]; passes_ = 0;
+        ++pt_; code_ = plain_[pt_]; passes_ = 0; retried_ = false;
         measured_log = scan_log_[pt_];
         continue;
       }
-      if (passes_ >= kMaxPasses) { Fail_(Fail::NO_CONVERGE, pt_); return; }
+      if (passes_ >= kMaxPasses) { CannotTune(); return; }
       ++passes_;
       // err octaves are err / oct_per_point_ points
-      double c = (double)code_ + err / oct_per_point_ * (double)DcodePerPoint(pt_);
-      if (c < 0) c = 0;
-      if (c > 65535) c = 65535;
+      const double c = (double)code_ + err / oct_per_point_ * (double)DcodePerPoint(pt_);
+      if (c < 0 || c > 65535) { CannotTune(); return; }
       code_ = (uint16_t)(c + 0.5);
       return;
     }
@@ -166,6 +203,7 @@ class Run {
   uint16_t code_ = 0;
   double base_log_ = 0, sum_ = 0, lo_ = 0, hi_ = 0;
   bool bad_ = false;
+  bool retried_ = false;  // CONVERGE: this point already had one bad reading
 };
 
 }  // namespace OscTune
