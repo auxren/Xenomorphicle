@@ -24,6 +24,7 @@
 //
 
 #include "OC_global_settings.h"
+#include "TuneScale.h"
 
 namespace OC {
 
@@ -34,6 +35,7 @@ void GlobalSettings::Init()
   Chords::Init();
 
   autotune_calibration_data.Reset();
+  for (auto &s : autotune_scale) s = 0;  // the scale belongs to the table
 }
 
 } // namespace OC
