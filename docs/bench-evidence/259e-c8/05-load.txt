@@ -1,0 +1,5 @@
+v1 image, sending 61827 bytes
+fwcard: v1 (8051) image, 65536-byte card, 2-byte pointer, module reads 61827 bytes
+fwcard: ARMED (serves FWCARD.BIN at every boot while armed)
+fwcard: OK 61827 bytes crc F5E5BD36 written, read back, ARMED
+sent 61827 bytes (crc32 f5e5bd36) in 43 s

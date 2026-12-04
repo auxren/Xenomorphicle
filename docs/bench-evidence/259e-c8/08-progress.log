@@ -1,0 +1,14 @@
+00:56:42 r_txn=0 fwcard: armed=1 serving=1 used=61827 siz stuck=0 recovered
+00:57:00 r_txn=0 fwcard: armed=1 serving=1 used=61827 siz
+fwcard: module started reading stuck=0 recovered
+00:57:18 r_txn=32102 fwcard: armed=1 serving=1 used=61827 siz stuck=0 recovered
+00:57:36 r_txn=62669 fwcard: armed=1 serving=1 used=61827 siz stuck=0 recovered
+00:57:55 r_txn=62669 fwcard: armed=0 serving=1 used=61827 siz stuck=0 recovered
+00:58:13 r_txn=62669 fwcard: armed=0 serving=0 used=61827 siz stuck=0 recovered
+00:58:31 r_txn=62669 fwcard: armed=0 serving=0 used=61827 siz stuck=0 recovered
+00:58:49 r_txn=62669 fwcard: armed=0 serving=0 used=61827 siz stuck=0 recovered
+00:59:05   
+00:59:17   
+00:59:28   
+
+[killed]

@@ -1,0 +1,43 @@
+=== selftest ===
+build: Dec  3 2026 22:29:59 git=c7a91a40 image=854016 etext=0004CEE8
+uptime=1187s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796338182 s = 22:49:42 on day 20790 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 79104 bytes never touched (of ~81920 free; 0 = guard hit)
+loop rate ~261982 Hz
+core delta5ms=83 (expect ~83)
+heap free: 249628 bytes (RAM2)  holes=4 hole_free=496 largest_run=250056
+audio i16 pool: 0 now / 8 max   cpu: 4.9% now / 5.2% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 380KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=4  stuck=0/3
+captain: poll_gap_max=0us echoes=0 dumps=0
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 5 of 11 rows FAIL (xrun=5 missed=3128 loop_max=121179us; 'T' for detail)
+=== selftest done ===
+
+=== t
+=== selftest ===
+build: Dec  3 2026 22:29:59 git=c7a91a40 image=854016 etext=0004CEE8
+uptime=1191s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796338185 s = 22:49:45 on day 20790 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 79104 bytes never touched (of ~81920 free; 0 = guard hit)
+loop rate ~251627 Hz
+core delta5ms=84 (expect ~83)
+heap free: 249628 bytes (RAM2)  holes=4 hole_free=496 largest_run=250056
+audio i16 pool: 0 now / 8 max   cpu: 5.0% now / 5.2% max
+audio f32 pool: 6 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 380KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=4  stuck=0/3
+captain: poll_gap_max=0us echoes=0 dumps=0
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 5 of 11 rows FAIL (xrun=5 missed=3130 loop_max=121179us; 'T' for detail)
+=== selftest done ===
+

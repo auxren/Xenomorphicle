@@ -1,0 +1,8 @@
+22:07:20 r_txn=0 fwcard: armed=1 serving=1 used=55036 siz stuck=0 recovered
+22:07:39 r_txn=22463 fwcard: armed=1 serving=1 used=55036 siz stuck=0 recovered
+22:07:57 r_txn=56475 fwcard: armed=1 serving=1 used=55036 siz stuck=0 recovered
+22:08:15 r_txn=56475 fwcard: armed=0 serving=1 used=55036 siz stuck=0 recovered
+22:08:33 r_txn=56475 fwcard: armed=0 serving=0 used=55036 siz stuck=0 recovered
+22:08:52 r_txn=56475 fwcard: armed=0 serving=0 used=55036 siz stuck=0 recovered
+
+[killed]

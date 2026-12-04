@@ -1,0 +1,7 @@
+master restore: type 2 hex digits for the target module address
+master restore: target 28 armed -- press 'x' then the SAME 2 hex digits again within 3s to actually push the card image to the module
+
+master restore: type 2 hex digits for the target module address
+master restore: pushing card image to module 28 NOW
+  MasterRestore() returned 0 (0=accepted; watch 'b' for progress)
+

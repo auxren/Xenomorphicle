@@ -1,0 +1,24 @@
+=== selftest ===
+build: Dec  4 2026 00:40:34 git=d7cf5868 image=854016 etext=0004CED8
+uptime=586s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796345449 s = 00:50:49 on day 20791 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 79176 bytes never touched (of ~81952 free; 0 = guard hit)
+loop rate ~166396 Hz
+core delta5ms=84 (expect ~83)
+heap free: 183448 bytes (RAM2)  holes=4 hole_free=496 largest_run=183448
+audio i16 pool: 0 now / 8 max   cpu: 5.1% now / 5.4% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 380KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=10 midi_rx=0 midi_tx=0  stuck=0/0
+captain: poll_gap_max=0us echoes=0 dumps=0
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 5 of 11 rows FAIL (xrun=5 missed=2913 loop_max=5796us; 'T' for detail)
+=== selftest done ===
+
+=== =28s
+CALR,259E,28,STATUS,01,1,1
+

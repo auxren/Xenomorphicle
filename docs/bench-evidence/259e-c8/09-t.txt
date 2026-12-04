@@ -1,0 +1,3 @@
+No answer to `t`: the console may be LOCKED (or something else holds the port).
+Not sending pew! automatically (on an unlocked console it toggles the overlay,
+starts a SCPI line and patches a card byte). Confirm it is locked, then rerun with --unlock.

@@ -1,0 +1,4 @@
+22:13:42 b1 t=72s stuck=6 txdrop=0 framedrop=6 limbo0=1 | collide: alf_clean=0 alf_limbo=5 backoff_len=0 | alf: alf=5 tmo=3 last msr=02000801 ssr=03005004 clear_ms las | etx: ok=220 nack=65 alf_to=8 fef=0 other=0 bbf_at_entry=3 ma
+STOP RULE HIT at b1
+
+[exited with code 3]
