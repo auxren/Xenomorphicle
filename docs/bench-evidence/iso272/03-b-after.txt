@@ -1,0 +1,57 @@
+>>> b
+--- PresetBus ---
+fwcard: armed=0 serving=0 used=0 size=65536 ptr_bytes=2
+boot timeline ms: setup entered 335, after Wire.begin 335, after early card 336, after Serial.begin 2387
+fwcard timing: Init at +335 ms, serving from +0 ms, first module read at +0 ms
+loop rate ~173460 Hz
+core_ticks=34702331 delta5ms=83 display_en=1 app_isr=1 app_loop=1
+enabled=1 remote=1 module_addr=3C verbose=0
+wpm=absent owner_0x50=none dialect=v1/long (long=10 short=0) probes=408
+bcast: tx=0 drop=0 queued=0
+isr=28282 starts=2868 stops=2871 bytes=25409 ring_ovf=0 rsf_glitches=0
+diag: core middle hook +298 ms, late hook +324 ms
+diag: first slave isr at +8000 ms; addresses seen (sasr@ms):
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=76 recovered=0
+pads now: scl/sda=1/1 (3297/3268 mV, adc code 4091/4055, 12-bit) msr=00000701 tmo=0 (idle bus should read 1/1, about 3300 mV)
+pads raw: gpio6_psr=341C3000 gpio1_psr=341C3000 gpr26=FFFFFFFF mux_sda=00000013 mux_scl=00000013
+etx: ok=2790 nack=400 alf_to=67 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=67 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+collide: alf_clean=0 alf_limbo=67 backoff_len=0
+slave now: ssr=00005004 scfgr1=00000102 sier=00000302 nvic=1
+stuckev: t=1682445 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@1682345 [08 00 22 0F] lastrx@1682345 isr=27964
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=1684219 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@1684119 [08 00 22 0F] lastrx@1684119 isr=28048
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=1685730 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@1685630 [08 00 22 0F] lastrx@1685630 isr=28056
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=1693609 held_ms=3000 msr=02002301 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@1687466 [08 00 22 0F] lastrx@1687466 isr=28217
+  slave: ssr=02005004 ssr_s1=02005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=1696674 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=1/1 end=0 lasttx@1687466 [08 00 22 0F] lastrx@1687466 isr=28217
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=1 limbo=0 stop_ok=1
+stuckev: t=1950181 held_ms=3000 msr=02002701 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@1941706 [00 00 00 00] lastrx@1944178 isr=28257
+  slave: ssr=03005805 ssr_s1=03005805 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=1956246 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@1941706 [00 00 00 00] lastrx@1944178 isr=28258
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=1959311 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@1941706 [00 00 00 00] lastrx@1944178 isr=28258
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+midi tx ring: merged=4579 promoted=0 dropped=0
+frames=2800 dropped=68 query_tx=0 query_retry=0
+midi: rx=0 rx_ovf=0 tx=2780 tx_drop=0 tx_merged=4579
+cal replies: drops=0
+engine: last_slot=29 was_save=1 busy=0
+master: state=IDLE error=NONE mod=00 card_lo=00 restore=0 bytes=0 acked=0
+capture: verdict=EMPTY contig=0 extent=0 wire=0 data=0 bursts=0 rewrites=0 beyond=0 first_hole=0000
+query: state=DONE error=NONE mod=28 stray=0 ver="."
+decoded commands (78 total, newest first):
+  QRY_REPLY  arg=1 mod=28 card=FF off=0000
+  QRY_REPLY  arg=1 mod=5C card=FF off=0000
+  QRY_REPLY  arg=7 mod=5E card=33 off=2E31
+  QRY_REPLY  arg=7 mod=5E card=33 off=2E31
+  QRY_REPLY  arg=1 mod=5C card=FF off=0000
+  DROPPED    arg=7 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=7 mod=00 card=00 off=0000
+  DROPPED    arg=2 mod=00 card=00 off=0000
+  DROPPED    arg=7 mod=00 card=00 off=0000
+>>> ~s
+BUSCAP,STATUS,armed=ALF,phase=run,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=1,slots=1

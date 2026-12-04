@@ -1,0 +1,17 @@
+# Bus holder isolation (2026-12-04, G-251e / G-isolate)
+
+The ALF signature is the same in every run: our cmd 0x0F bus-MIDI frame loses arbitration at
+frame bit 43 = bit 7 of the 0x0F command byte; one other driver holds SDA low at ~300 mV with SCL
+high and releases after exactly one recovery clock (early ACK: it counted one clock too many).
+
+| Configuration | Traffic | ALFs | Holder level |
+|---|---|---|---|
+| all modules (bench1204b/alf1) | Captain bus thru | ~2% of frames | ~300 mV |
+| 251e out (g251e/) | Captain bus thru, ~1800 frames | 41 | 303 mV |
+| 272e out (iso272/) | Captain bus thru | 7 in a short burst | 297 mV |
+| 272e out, LinnStrument unplugged (notes/) | 40 Xeno note frames, 1.5 s apart, bus otherwise idle | 2 / 40 | 306 mV |
+| 259e out (iso259/) | 40 Xeno note frames, same | 1 / 40 | 310 mV |
+
+Conclusions: not the 251e, 272e or 259e; not data volume or MIDI content (the failing bit is in the
+command byte, before the MIDI bytes; sparse frames fail at the same per-frame rate). Remaining bus
+members: 227e, 267e, 257e, Studio H CSR. midi_tx in `b` is the TX ring high-water mark, not a count.
