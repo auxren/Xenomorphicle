@@ -51,6 +51,50 @@ static bool enabled = false;
 static bool verbose = false;
 static uint32_t last_rx_ms = 0;
 
+// ---- bus-stuck diagnostics (instrumentation only, no behaviour change) ------
+// Every master transmit goes through etx(). All callers are loop/boot context
+// (QueueMidiTx, which runs in ISR context, only enqueues), so plain counters
+// are safe. etx() returns exactly what Wire.endTransmission() returned.
+struct EtxStats {
+  uint32_t ok, nack, alf_to, fef, other;   // codes 0, 2, 4 (other error), 5 (timeout)
+  uint32_t bbf_at_entry;                   // BBF set just before the call (wait_idle/force_clock path)
+  uint32_t max_us;                         // longest endTransmission
+  uint32_t last_tx_ms;                     // last call (any address)
+  uint8_t  last_b[4];                      // first 4 bytes of the frame passed (0 if none given)
+  uint8_t  last_err;
+};
+static EtxStats etx_stats;
+
+static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
+  EtxStats &e = etx_stats;
+  if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;
+  const uint32_t t0 = micros();
+  const uint8_t r = Wire.endTransmission();
+  const uint32_t dt = micros() - t0;
+  if (dt > e.max_us) e.max_us = dt;
+  switch (r) {
+    case 0: e.ok++; break;
+    case 2: e.nack++; break;
+    case 4: e.alf_to++; break;
+    case 5: e.fef++; break;
+    default: e.other++; break;
+  }
+  e.last_tx_ms = millis();
+  e.last_err = r;
+  for (uint8_t i = 0; i < 4; ++i) e.last_b[i] = (f && i < n) ? f[i] : 0;
+  return r;
+}
+
+// Pad levels for pins 18 (SDA) / 19 (SCL) WITHOUT touching the mux: Teensy's
+// Wire sets the pad mux to ALT3|SION (WireIMXRT.cpp mux_val = 3 | 0x10), so
+// the pad input path is forced on while LPI2C owns the pins, and the fast-GPIO
+// alias GPIO6_PSR (pins 18/19 = GPIO6 bits 17/16 per core_pins.h) reads the
+// pad state. No register is written. Valid whenever Wire has configured the
+// pads (entry, after stage 1, after stage 3); not during stage 2 where
+// pinMode() owns the mux.
+static inline uint8_t pad_sda() { return (GPIO6_PSR >> 17) & 1; }
+static inline uint8_t pad_scl() { return (GPIO6_PSR >> 16) & 1; }
+
 static void push_event(uint16_t ev) {
   const uint16_t depth = uint16_t(uint8_t(ring_w - ring_r));
   if (depth >= kRingSize) {
@@ -464,7 +508,7 @@ FLASHMEM static void pump_broadcast() {
 
   Wire.beginTransmission(0);
   Wire.write(f, sizeof(f));
-  const uint8_t err = Wire.endTransmission();
+  const uint8_t err = etx(f, sizeof(f));
   if (err == 0) {
     bcast_dequeue();
     bcast_tx++;
@@ -518,7 +562,7 @@ FLASHMEM static void probe_wpm() {
   // addressed to 0x50: our general-call slave never matches it, so the
   // slave can stay enabled with no echo concern
   Wire.beginTransmission(0x50);
-  const uint8_t err = Wire.endTransmission();  // 0 = ACK, 2 = NACK
+  const uint8_t err = etx();  // 0 = ACK, 2 = NACK
 
   if (err == 0) {
     if (!wpm_present && verbose) Serial.println("PresetBus: WPM detected");
@@ -838,7 +882,7 @@ FLASHMEM static int card_serve_enable_at(bool on, uint8_t card_lo) {
   if (fw_mode) {
     // Nobody else may already own the address: a live WPM/card ACKs a probe.
     Wire.beginTransmission(addr7);
-    if (Wire.endTransmission() == 0) {
+    if (etx() == 0) {
       Serial.printf("PresetBus: firmware card REFUSED - %02X already answers\n", addr7);
       return -5;
     }
@@ -892,9 +936,9 @@ FLASHMEM static int card_serve_enable_at(bool on, uint8_t card_lo) {
   // under test either way.
   delayMicroseconds(200);
   Wire.beginTransmission(addr7);
-  uint8_t at_card = Wire.endTransmission();
+  uint8_t at_card = etx();
   Wire.beginTransmission(0x29);
-  uint8_t at_other = Wire.endTransmission();
+  uint8_t at_other = etx();
   // A firmware card is served from the first moments of power-up, and some
   // module bootloaders (227e, bench 2026-10-20) start polling 0x50 at once,
   // so the probe can find the bus busy (endTransmission 5 = timeout) rather
@@ -906,9 +950,9 @@ FLASHMEM static int card_serve_enable_at(bool on, uint8_t card_lo) {
     for (int i = 0; i < 40 && at_card == 5; ++i) {
       delay(25);
       Wire.beginTransmission(addr7);
-      at_card = Wire.endTransmission();
+      at_card = etx();
       Wire.beginTransmission(0x29);
-      at_other = Wire.endTransmission();
+      at_other = etx();
     }
     if (at_card == 5 && at_other != 0) {
       Serial.println("PresetBus: card serve self-test skipped, bus busy (a module is already polling the card)");
@@ -1120,13 +1164,13 @@ static int master_probe_card(uint8_t addr7) {
   if (addr7 == BUS200E_CARD_BASE) return wpm_present ? 1 : 0;
   if (!tx_gate_open()) return 1;
   Wire.beginTransmission(addr7);
-  return Wire.endTransmission() == 0 ? 1 : 0;
+  return etx() == 0 ? 1 : 0;
 }
 
 static int master_send_frame(const uint8_t *bytes, uint8_t n) {
   Wire.beginTransmission(0);
   Wire.write(bytes, n);
-  return Wire.endTransmission();
+  return etx(bytes, n);
 }
 
 static void master_suppress_echo(const uint8_t *bytes, uint8_t n) {
@@ -1392,15 +1436,42 @@ static void card_task() {
 // then the classic 9-SCL-pulse + STOP release, then full re-init.
 static uint32_t bbf_since_ms = 0;
 
+// Diagnostic ring of the last 8 stuck events (loop context only).
+struct StuckEv {
+  uint32_t t_ms, held_ms, msr;
+  uint32_t lasttx_ms, lastrx_ms, isr;
+  uint8_t  in_scl, in_sda, s1_scl, s1_sda, s3_scl, s3_sda;
+  uint8_t  end;          // 1 = ended at stage 1, 3 = stage 3, 0 = still stuck
+  uint8_t  b[4];
+};
+static StuckEv stuck_ev[8];
+static uint32_t stuck_ev_n = 0;
+
 FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
   stats.bus_stuck++;
-  Serial.println("PresetBus: bus stuck (BBF 3s, no RX) - recovering");
+  StuckEv &ev = stuck_ev[stuck_ev_n++ & 7];
+  memset(&ev, 0, sizeof(ev));
+  ev.t_ms = millis();
+  ev.held_ms = bbf_since_ms ? ev.t_ms - bbf_since_ms : 0;
+  ev.msr = LPI2C1_MSR;
+  ev.in_scl = pad_scl();
+  ev.in_sda = pad_sda();
+  ev.lasttx_ms = etx_stats.last_tx_ms;
+  memcpy(ev.b, etx_stats.last_b, 4);
+  ev.lastrx_ms = last_rx_ms;
+  ev.isr = stats.isr_count;
+  Serial.printf("PresetBus: bus stuck (BBF 3s, no RX) - recovering [held=%lu msr=%08lX scl/sda=%u/%u lasttx@%lu lastrx@%lu isr=%lu]\n",
+                (unsigned long)ev.held_ms, (unsigned long)ev.msr, ev.in_scl, ev.in_sda,
+                (unsigned long)ev.lasttx_ms, (unsigned long)ev.lastrx_ms, (unsigned long)ev.isr);
 
   // stage 1: kick our master engine
   Wire.begin();
   Wire.setClock(100000);
   delayMicroseconds(200);
+  ev.s1_scl = pad_scl();
+  ev.s1_sda = pad_sda();
   if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
+    ev.end = 1;
     stats.bus_recovered++;
     bbf_since_ms = 0;
     Serial.println("PresetBus: recovered (master engine reset)");
@@ -1433,7 +1504,10 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
   card_tx_open = false;
   Bus200eFeedEvent(BUS200E_EV_OVF);  // poison anything half-parsed
   bbf_since_ms = 0;
+  ev.s3_scl = pad_scl();
+  ev.s3_sda = pad_sda();
   if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
+    ev.end = 3;
     stats.bus_recovered++;
     Serial.println("PresetBus: recovered (SCL pulse + STOP)");
   } else {
@@ -1534,7 +1608,7 @@ FLASHMEM static void pump_midi_tx() {
 
     Wire.beginTransmission(0);
     Wire.write(f, sizeof(f));
-    const uint8_t err = Wire.endTransmission();
+    const uint8_t err = etx(f, sizeof(f));
     if (err == 0) {
       Bus200eSuppressFrame(f, sizeof(f));
       // drain our own self-echo now: tx_gate_open() refuses to send again
@@ -1576,7 +1650,7 @@ FLASHMEM static void try_query_reply() {
 
   Wire.beginTransmission(0);  // general call
   Wire.write(f, sizeof(f));
-  const uint8_t err = Wire.endTransmission();
+  const uint8_t err = etx(f, sizeof(f));
   if (err == 0) {
     Bus200eSuppressFrame(f, sizeof(f));
     drain_ring();  // consume our own self-echo while suppression is fresh
@@ -1922,6 +1996,20 @@ FLASHMEM void DebugDump() {
                 stats.ring_hw, kRingSize, stats.midi_rx_hw, kMidiRingRx,
                 stats.midi_tx_hw, kMidiRingTx, stats.bus_stuck,
                 stats.bus_recovered);
+  Serial.printf("etx: ok=%lu nack=%lu alf_to=%lu fef=%lu other=%lu bbf_at_entry=%lu max_us=%lu\n",
+                (unsigned long)etx_stats.ok, (unsigned long)etx_stats.nack,
+                (unsigned long)etx_stats.alf_to, (unsigned long)etx_stats.fef,
+                (unsigned long)etx_stats.other, (unsigned long)etx_stats.bbf_at_entry,
+                (unsigned long)etx_stats.max_us);
+  for (uint32_t i = (stuck_ev_n > 8 ? stuck_ev_n - 8 : 0); i < stuck_ev_n; ++i) {
+    const StuckEv &e = stuck_ev[i & 7];
+    Serial.printf("stuckev: t=%lu held_ms=%lu msr=%08lX scl/sda in=%u/%u s1=%u/%u s3=%u/%u end=%u lasttx@%lu [%02X %02X %02X %02X] lastrx@%lu isr=%lu\n",
+                  (unsigned long)e.t_ms, (unsigned long)e.held_ms, (unsigned long)e.msr,
+                  e.in_scl, e.in_sda, e.s1_scl, e.s1_sda, e.s3_scl, e.s3_sda, e.end,
+                  (unsigned long)e.lasttx_ms,
+                  e.b[0], e.b[1], e.b[2], e.b[3],
+                  (unsigned long)e.lastrx_ms, (unsigned long)e.isr);
+  }
   Serial.printf("midi tx ring: merged=%lu promoted=%lu dropped=%lu\n",
                 midi_tx.merged, midi_tx.promoted, midi_tx.dropped);
   const Bus200eStats *ps = Bus200eGetStats();
