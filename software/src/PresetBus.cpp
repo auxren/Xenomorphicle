@@ -96,8 +96,9 @@ static uint32_t alf_clean = 0, alf_limbo_n = 0;
 static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0, uint8_t addr7 = 0) {
   EtxStats &e = etx_stats;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;
-  // A stale FEF makes Wire.endTransmission() return 5 without sending (it
-  // never clears the flag itself): clear it first, and count it.
+  // Diagnostic only, no behaviour change: Wire's wait_idle() already clears
+  // FEF (MSR 0x7F00) before its loop, so a stale flag cannot make
+  // endTransmission() return 5. fef_stale counts how often one was found here.
   const uint32_t stale = BusRelease::StaleMsrClearMask(LPI2C1_MSR);
   if (stale) { LPI2C1_MSR = stale; e.fef_stale++; }
   // tx_start is stamped here, before Wire.endTransmission()'s own idle wait
