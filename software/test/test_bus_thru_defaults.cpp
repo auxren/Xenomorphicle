@@ -40,6 +40,12 @@ int main() {
   CHECK(ProfileNoBusThru(ProfileBusBits(0)) == 0);
   CHECK(ProfileNoBusThru(ProfileBusBits(1)) == 1);
 
+  // Captain per-device Bus row is authoritative for the bus bit
+  CHECK((ThruExclude(0, kDefaultThruDisable, kBusMask) & kBusMask) == 0);                // device ON, global OFF -> sends to bus
+  CHECK((ThruExclude(kBusMask, 0, kBusMask) & kBusMask) != 0);               // device OFF, global ON -> never
+  CHECK((ThruExclude(0, kDefaultThruDisable, 0) & kBusMask) != 0);           // other sources follow global
+  CHECK((ThruExclude(0, 0x03, kBusMask) & 0x03) == 0x03);                    // other global offs still apply
+
   const std::string hs = slurp("../src/HSUtils.cpp");
   const std::string cap = slurp("../src/apps/CaptainMIDI.h");
   const std::string hsh = slurp("../src/HSUtils.h");
@@ -69,6 +75,9 @@ int main() {
   CHECK(has(cap, "BusThru::ProfileBusBits(profiles[i].no_bus_thru)"));
   CHECK(!has(cap, "profiles[i].no_bus_thru = (data >> 8) & 1;"));
   CHECK(has(hs, "static_assert(BusThru::kChoiceBit == mMaskReserved2"));
+
+  CHECK(has(cap, "midi_thru(msg, exclude, own);"));
+  CHECK(has(cap, "BusThru::ThruExclude(exclude, HS::midi_thru_disable, own)"));
 
   printf("%d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;

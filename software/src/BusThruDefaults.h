@@ -39,4 +39,14 @@ constexpr uint8_t ProfileNoBusThru(uint64_t word) {
 constexpr uint64_t ProfileBusBits(uint8_t no_bus_thru) {
   return kProfileChoiceBit | (no_bus_thru ? kProfileNoBusBit : 0);
 }
+
+// Captain: the destinations a thru message is NOT sent to. `own` is the set of
+// destinations the source's own setting already decided (Captain's per-device
+// "Bus" row owns the bus bit for that device's traffic): the global thru mask
+// does not apply to them, so a per-device ON sends to the bus even while the
+// global default is OFF, and a per-device OFF (put into `exclude` by the
+// caller) never sends.
+constexpr uint8_t ThruExclude(uint8_t exclude, uint8_t global_disable, uint8_t own) {
+  return uint8_t(exclude | (global_disable & ~own));
+}
 }

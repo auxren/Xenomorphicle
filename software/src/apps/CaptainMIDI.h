@@ -868,8 +868,8 @@ public:
     struct DeviceProfile {
         uint16_t vid = 0, pid = 0;
         uint8_t setup = 0;
-        // Suppress (not enable): a profile stored before this existed reads
-        // 0 = on. New profiles default to suppressed.
+        // Suppress (not enable). A profile stored without the choice bit
+        // (BusThru::ProfileNoBusThru) reads suppressed; new ones start so.
         uint8_t no_bus_thru = BusThru::kDefaultNoBusThru;
         char name[9] = "";   // 8 chars from the USB product string
     };
@@ -1106,7 +1106,7 @@ public:
     // forward an incoming message to the other interfaces (source excluded),
     // honoring the same thru mask Quadrants uses -- the bus included, so a
     // keyboard on the USB host jack can play bus-MIDI modules (259e etc.)
-    void midi_thru(const HS::MIDIMessage &msg, uint8_t exclude);  // out-of-class (FLASHMEM + LTO)
+    void midi_thru(const HS::MIDIMessage &msg, uint8_t exclude, uint8_t own = 0);  // out-of-class (FLASHMEM + LTO)
 
     // runs in the main loop (not the ISR): drains deferred work
 public:
@@ -1910,14 +1910,18 @@ private:
         const HS::MIDIMessage msg = {channel, message, data1, data2};
         HS::frame.MIDIState.ProcessMIDIMsg(msg);
         uint8_t exclude = srcmask;
+        uint8_t own = 0;   // destinations this source's own setting decides
 #if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
-        // per-device bus thru (Host detail "Bus" row): keep a chatty
-        // controller off the 200e bus without muting it everywhere else
-        if ((srcmask == mMaskUSBHost && port_no_bus_thru[0]) ||
-            (srcmask == mMaskUSBHost2 && port_no_bus_thru[1]))
-            exclude |= mMaskBus;
+        // per-device bus thru (Host detail "Bus" row) is authoritative for that
+        // device's bus traffic: ON sends even with the global thru default OFF,
+        // OFF never sends. It keeps a chatty controller off the 200e bus
+        // without muting it everywhere else.
+        if (srcmask == mMaskUSBHost || srcmask == mMaskUSBHost2) {
+            own = mMaskBus;
+            if (port_no_bus_thru[srcmask == mMaskUSBHost ? 0 : 1]) exclude |= mMaskBus;
+        }
 #endif
-        midi_thru(msg, exclude);
+        midi_thru(msg, exclude, own);
         return true;
     }
 
@@ -2247,8 +2251,8 @@ FLASHMEM void AppCaptainMIDI::SendDump(uint8_t s) {
     SendSyxFrame(SYX_DUMP_END, endpkt, 3);
 }
 
-FLASHMEM void AppCaptainMIDI::midi_thru(const HS::MIDIMessage &msg, uint8_t exclude) {
-    exclude |= HS::midi_thru_disable;
+FLASHMEM void AppCaptainMIDI::midi_thru(const HS::MIDIMessage &msg, uint8_t exclude, uint8_t own) {
+    exclude = BusThru::ThruExclude(exclude, HS::midi_thru_disable, own);
     if (~exclude & mMaskUSBDev)
         usbMIDI.send(msg.message, msg.data1, msg.data2, msg.channel, 0);
 #ifdef ARDUINO_TEENSY41
