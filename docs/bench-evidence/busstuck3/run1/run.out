@@ -1,0 +1,9 @@
+19:50:35 b1 t=71s stuck=0 txdrop=0 framedrop=0 | etx: ok=17 nack=25 alf_to=0 fef=0 other=0 bbf_at_entry=0 max_us=1214 | hw: ring=11/256 midi_rx=0/32 midi_tx=1/128 | stuck=0 recovered=0
+19:51:52 b2 t=148s stuck=0 txdrop=0 framedrop=0 | etx: ok=32 nack=41 alf_to=0 fef=0 other=0 bbf_at_entry=0 max_us=1299 | hw: ring=11/256 midi_rx=0/32 midi_tx=1/128 | stuck=0 recovered=0
+19:53:03 b3 t=219s stuck=0 txdrop=0 framedrop=0 | etx: ok=44 nack=55 alf_to=0 fef=0 other=0 bbf_at_entry=0 max_us=1299 | hw: ring=11/256 midi_rx=0/32 midi_tx=1/128 | stuck=0 recovered=0
+19:54:20 b4 t=296s stuck=0 txdrop=0 framedrop=0 | etx: ok=59 nack=70 alf_to=0 fef=0 other=0 bbf_at_entry=0 max_us=1299 | hw: ring=11/256 midi_rx=0/32 midi_tx=1/128 | stuck=0 recovered=0
+19:55:13 bfinal t=349s stuck=0 txdrop=0 framedrop=0 | etx: ok=68 nack=81 alf_to=0 fef=0 other=0 bbf_at_entry=0 max_us=1299 | hw: ring=11/256 midi_rx=0/32 midi_tx=1/128 | stuck=0 recovered=0
+phases run: 21
+PresetBus: module 5E answered (hex: FF)
+
+[exited with code 0]

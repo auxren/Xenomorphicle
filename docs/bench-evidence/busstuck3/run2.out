@@ -1,0 +1,4 @@
+19:57:31 b1 t=71s stuck=1 txdrop=0 framedrop=1 | etx: ok=81 nack=108 alf_to=1 fef=0 other=0 bbf_at_entry=0 max_us=1299 | hw: ring=11/256 midi_rx=0/32 midi_tx=1/128 | stuck=1 recovered=0
+STOP RULE HIT at b1
+
+[exited with code 3]
