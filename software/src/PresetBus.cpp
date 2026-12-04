@@ -1996,6 +1996,8 @@ FLASHMEM void DebugDump() {
                 stats.ring_hw, kRingSize, stats.midi_rx_hw, kMidiRingRx,
                 stats.midi_tx_hw, kMidiRingTx, stats.bus_stuck,
                 stats.bus_recovered);
+  Serial.printf("pads now: scl/sda=%u/%u msr=%08lX (idle bus should read 1/1)\n",
+                pad_scl(), pad_sda(), (unsigned long)LPI2C1_MSR);
   Serial.printf("etx: ok=%lu nack=%lu alf_to=%lu fef=%lu other=%lu bbf_at_entry=%lu max_us=%lu\n",
                 (unsigned long)etx_stats.ok, (unsigned long)etx_stats.nack,
                 (unsigned long)etx_stats.alf_to, (unsigned long)etx_stats.fef,
