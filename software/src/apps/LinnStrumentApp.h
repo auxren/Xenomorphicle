@@ -27,7 +27,6 @@
 #include "../LinnRxRing.h"
 #include "../LinnEngine.h"
 #include "../LinnClock.h"
-#include "../PresetBus.h"
 
 // Teensy USB device state: nonzero once a host has configured us.
 extern "C" volatile uint8_t usb_configuration;
