@@ -221,6 +221,13 @@ int main() {
           "tx=- tx_start=-1\n"
           "3FF3FE\n"
           "END 1\n");
+    // a stop that came too late to keep the trigger says so (extra key; the
+    // decoder ignores keys it does not know)
+    r.late = true;
+    out.clear();
+    Dump(r, data, Sink::put, &out);
+    CHECK(out.find("n=1 trig=0 cause=RECOVER late=1\n") != std::string::npos);
+    r.late = false;
     // a full-size record: every line present, in order, whatever the chunking
     static uint8_t big[kRingN * 3];
     for (uint32_t i = 0; i < kRingN; ++i) Pack(big + 3 * i, uint16_t(i & 0x3FF), uint16_t((i >> 2) & 0x3FF));

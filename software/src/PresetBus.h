@@ -279,6 +279,7 @@ int LoadAckCountSince(uint32_t since_ms);
 bool PopCalReply(uint8_t *frame, uint8_t *n);
 const Stats &GetStats();
 void DebugDump();          // print status + decoded-command ring to Serial
+void DebugPads();          // one-shot ADC read of the SDA/SCL pads (console ~p; console build only)
 void SetVerbose(bool on);
 bool Verbose();
 

@@ -169,6 +169,7 @@ inline void Unpack(const uint8_t* p, uint16_t* sda, uint16_t* scl) {
 constexpr uint8_t kTxMax = 32;   // our frame: address byte, then payload
 struct Record {
   bool filled;
+  bool late;           // the stop came after the ring had overwritten the trigger (trig is then 0)
   Cause cause;
   uint8_t bits;        // 8, 10 or 12
   uint8_t tx_len;      // 0 = no frame ("tx=-")
@@ -204,6 +205,7 @@ struct Out {
 
 // Writes one block, "BUSCAP 1" to "END n". packed: n sample pairs (Pack()),
 // oldest first. Hex is upper case; msr is 8 digits; tx bytes run together.
+// One key beyond the spec's, only on a damaged record: late=1.
 inline void Dump(const Record& r, const uint8_t* packed, SinkFn sink, void* ctx) {
   detail::Out o{sink, ctx, {}, 0};
   o.str("BUSCAP 1\n");
@@ -213,6 +215,7 @@ inline void Dump(const Record& r, const uint8_t* packed, SinkFn sink, void* ctx)
   o.str(" n="); o.dec(r.n);
   o.str(" trig="); o.dec(r.trig);
   o.str(" cause="); o.str(CauseName(r.cause));
+  if (r.late) o.str(" late=1");
   o.str("\nt_ms="); o.dec(r.t_ms);
   o.str(" msr="); o.hex(r.msr, 8);
   o.str(" overruns="); o.dec(r.overruns);
