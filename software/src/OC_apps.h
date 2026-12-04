@@ -40,6 +40,8 @@ namespace OC {
 
 void draw_save_message(uint8_t c);
 void SaveAppData();
+// Writes the global settings (GLOBALS.CFG, with the autotune tables) now.
+void SaveGlobalSettingsNow();
 
 static inline void save_app_data() { SaveAppData(); }
 

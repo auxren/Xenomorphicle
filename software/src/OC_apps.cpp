@@ -431,6 +431,10 @@ FLASHMEM void BuildAppData(AppData &out) {
   APPS_SERIAL_PRINTLN("App settings used: %u/%u", out.used, EEPROM_APPDATA_BINARY_SIZE);
 }
 
+// For code outside this file that changes global state it must not lose
+// (OscTuneScreen: the autotune tables and their scale).
+FLASHMEM void SaveGlobalSettingsNow() { SaveGlobalSettings(); }
+
 FLASHMEM void SaveAppData() {
   SaveGlobalSettings(); // yeah, why not
   BuildAppData(app_data);
