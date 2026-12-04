@@ -170,21 +170,7 @@ static void test_texts() {
   CHECK(eq(ScaleText((uint8_t)OscTune::Scale::V1_2), "1.2 V/oct"));
 }
 
-static void test_tuning_after_run_end() {
-  // DONE switches the output's Tuning to Auto, Clear back to Off; a failed or
-  // stopped run changes nothing.
-  TuningChange d = TuningAfter(RunEnd::DONE);
-  CHECK(d.apply && d.value == kTuningAuto);
-  TuningChange c = TuningAfter(RunEnd::CLEARED);
-  CHECK(c.apply && c.value == kTuningOff);
-  CHECK(!TuningAfter(RunEnd::FAILED).apply);
-  CHECK(!TuningAfter(RunEnd::ABORTED).apply);
-  // the setting's values: 0 = Dflt (off), 1 = Auto (range 0..1)
-  CHECK(kTuningOff == 0 && kTuningAuto == 1);
-}
-
 int main() {
-  test_tuning_after_run_end();
   test_reading_needs_ok_and_low_sigma();
   test_pacer_waits_for_settle_then_a_newer_result();
   test_pacer_drops_the_result_whose_gate_straddles_the_settle();

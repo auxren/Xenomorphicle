@@ -75,9 +75,6 @@ private:
   bool autotune_available() const;
   void SetChannel(int channel);
   void OpenTune();
-  // The Tune screen reports how a run ended: a stored tune sets the output's
-  // Tuning setting to Auto, a Clear to Off (OscTuneGlue::TuningAfter).
-  static void OnTuneEnd(void *self, OscTuneGlue::RunEnd end, int phys);
 };
 
 } // namespace OC

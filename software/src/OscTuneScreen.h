@@ -31,11 +31,6 @@ class OscTuneScreen {
   void HandleButton(const UI::Event &event);
   void HandleEncoder(const UI::Event &event);
   void Close();  // abort, release, deselect; nothing is stored
-  // The host is told how a run or a Clear ended, with the physical DAC channel
-  // it concerned (OC_io_settings_menu.cpp sets the output's Tuning setting from
-  // it). Called after the table and GLOBALS are written. No hook: nobody told.
-  using EndHook = void (*)(void *ctx, OscTuneGlue::RunEnd end, int phys);
-  void SetEndHook(EndHook hook, void *ctx) { hook_ = hook; hook_ctx_ = ctx; }
   static const char *BusyText() { return "Counter busy"; }
 
  private:
@@ -48,10 +43,6 @@ class OscTuneScreen {
   void EndRun();
   void Commit();
   bool Tuned() const;
-  void Report(OscTuneGlue::RunEnd end, int phys) { if (hook_) hook_(hook_ctx_, end, phys); }
-
-  EndHook hook_ = nullptr;
-  void *hook_ctx_ = nullptr;
 
   OscTune::Run run_;
   OscTuneGlue::Pacer pacer_;

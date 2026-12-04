@@ -131,24 +131,4 @@ inline void StateText(char *out, size_t n, int label, bool valid, uint8_t scale)
   else snprintf(out, n, "%c tuned", OutLetter(label));
 }
 
-// How a Tune screen interaction ended, as reported to its host.
-enum class RunEnd : uint8_t { DONE, FAILED, ABORTED, CLEARED };
-
-// What the host app's per-output "Tuning" I/O setting becomes. A stored tune
-// switches that output's correction on, Clear switches it off (spec: "a
-// successful Tune switches that output's autotune on; Clear switches it off");
-// a failed or stopped run stored nothing and leaves the setting alone.
-// kAuto/kOff are the setting's values (OC_io_settings.h autotune_enable_strings:
-// 0 = Off, 1 = Auto).
-constexpr int kTuningOff = 0;
-constexpr int kTuningAuto = 1;
-struct TuningChange { bool apply; int value; };
-inline TuningChange TuningAfter(RunEnd e) {
-  switch (e) {
-    case RunEnd::DONE: return TuningChange{true, kTuningAuto};
-    case RunEnd::CLEARED: return TuningChange{true, kTuningOff};
-    default: return TuningChange{false, 0};
-  }
-}
-
 }  // namespace OscTuneGlue
