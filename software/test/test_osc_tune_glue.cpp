@@ -404,6 +404,27 @@ static void test_end_run_restores_either_gate() {
   CHECK(n >= 4);
 }
 
+// The gate follows the point being held: the scan ends at the top (kHz), but
+// the first CONVERGE point (and a re-base) is low and must still get SLOW.
+static void test_gate_follows_the_held_point() {
+  double hz[11] = {};
+  hz[0] = 27.5; hz[1] = 55.0; hz[2] = 110.0; hz[10] = 28160.0;
+  const double last = 28160.0;   // the scan's last reading
+  CHECK(WantSlowGate(true, GateHz(hz, 11, 1, last)));    // 55 Hz: SLOW despite last_hz
+  CHECK(!WantSlowGate(true, GateHz(hz, 11, 2, last)));   // 110 Hz: FAST
+  CHECK(GateHz(hz, 11, 5, 440.0) == 440.0);              // unknown point: the last one heard
+  CHECK(GateHz(hz, 11, -1, 440.0) == 440.0);
+  CHECK(GateHz(hz, 11, 11, 440.0) == 440.0);
+  CHECK(!WantSlowGate(true, GateHz(hz, 11, 5, last)));
+  // the screen records each good reading under the held point and uses GateHz
+  std::ifstream f("../src/OscTuneScreen.cpp");
+  std::stringstream ss; ss << f.rdbuf();
+  const std::string src = ss.str();
+  CHECK(src.find("point_hz_[point_] = last_hz_") != std::string::npos);
+  CHECK(src.find("GateHz(point_hz_, OscTune::kPoints, point_, last_hz_)") != std::string::npos);
+  CHECK(src.find("WantSlowGate(have_hz_, last_hz_)") == std::string::npos);
+}
+
 int main() {
   test_reading_needs_ok_and_low_sigma();
   test_pacer_waits_for_settle_then_a_newer_result();
@@ -420,6 +441,7 @@ int main() {
   test_noisy_point_beyond_tolerance_is_not_ok();
   test_averager_window_and_failures();
   test_end_run_restores_either_gate();
+  test_gate_follows_the_held_point();
   test_low_frequency_selects_the_slow_gate();
   test_slow_gate_point_timing();
   test_texts();

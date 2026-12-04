@@ -100,6 +100,7 @@ FLASHMEM void OscTuneScreen::Start() {
   // puts the old one back, whichever it was.
   slow_gate_ = ScopeFreqSvc::GetGate() == ScopeFreqSvc::Gate::SLOW;
   have_hz_ = false; last_hz_ = 0;
+  for (double &h : point_hz_) h = 0;
   avg_.Reset();
   ScopeFreqSvc::SetGate(ScopeFreqSvc::Gate::SLOW);   // lowest point first: HoldNext picks per point
   ScopeFreqSvc::Select(ScopeSources::SRC_IN_L);
@@ -119,7 +120,8 @@ FLASHMEM void OscTuneScreen::HoldNext() {
   restart_ = true;
   avg_.Reset();
   // SLOW while the oscillator may be low (or not yet heard), FAST above.
-  const ScopeFreqSvc::Gate g = OscTuneGlue::WantSlowGate(have_hz_, last_hz_)
+  const ScopeFreqSvc::Gate g = OscTuneGlue::WantSlowGate(
+      have_hz_, OscTuneGlue::GateHz(point_hz_, OscTune::kPoints, point_, last_hz_))
       ? ScopeFreqSvc::Gate::SLOW : ScopeFreqSvc::Gate::FAST;
   if (ScopeFreqSvc::GetGate() != g) ScopeFreqSvc::SetGate(g);
 }
@@ -175,7 +177,7 @@ FLASHMEM void OscTuneScreen::Loop(uint32_t now_ms) {
     case OscTuneGlue::Pacer::Take::READING: {
       const OscTuneGlue::Averager::Out o = avg_.Add(r);
       if (o == OscTuneGlue::Averager::Out::MORE) return;
-      if (avg_.reading().ok) { have_hz_ = true; last_hz_ = avg_.reading().hz; }
+      if (avg_.reading().ok) { have_hz_ = true; last_hz_ = avg_.reading().hz; point_hz_[point_] = last_hz_; }
       pacer_.Delivered(now_ms);
       run_.OnReading(avg_.reading());
       break;

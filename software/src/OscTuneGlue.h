@@ -102,6 +102,15 @@ inline bool WantSlowGate(bool have_hz, double last_hz) {
   return !have_hz || last_hz < kSlowBelowHz;
 }
 
+// The frequency the gate for `point` is chosen from: what that very point was
+// last heard at (hz[point] > 0; the scan heard every point, and CONVERGE and a
+// re-base return to points it heard), else the last good frequency anywhere.
+// Not the last one alone: the scan ends at the top, so the first CONVERGE point
+// at the bottom would otherwise be measured with the FAST gate.
+inline double GateHz(const double *hz, int n, int point, double last_hz) {
+  return (point >= 0 && point < n && hz[point] > 0) ? hz[point] : last_hz;
+}
+
 // 2^d for |d| < 0.01 octave (a window spread is at most a few cents): the
 // series to the fourth term is good to 1e-12 there, without libm's exp2.
 inline double Exp2Small(double d) {
