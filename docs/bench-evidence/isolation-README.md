@@ -27,3 +27,8 @@ Sparse totals: CSR in 4/160 (2.5| Studio H CSR out (isocsr/) | 160 Xeno note fra
 Sparse totals: CSR in 4/160 (2.5 percent), CSR out 0/160. Suggestive of the CSR (one-sided
 Fisher p about 0.06), not yet conclusive; the CSR-in run right after its replug did not reproduce.
 The one ALF caught in isocsr/ is the q28 (A0) check during module power-up, not the 0x0F signature.
+| CSR in, remote ON (csrin/) | 200 Xeno note frames | 7 / 200 | 306 mV |
+| CSR in, remote OFF (csroff/) | 200 Xeno note frames | 4 / 200 | 306 mV |
+
+CSR remote enable does not matter (the earlier clean 0/40 with remote off was chance, p about 1/3).
+Sparse totals: CSR plugged in 15/560 (2.7 percent); CSR unplugged 0/160 (chance about 1 in 80).
