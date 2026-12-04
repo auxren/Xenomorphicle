@@ -88,17 +88,20 @@ static bool eq(const char *a, const char *b) { return strcmp(a, b) == 0; }
 
 static void test_texts() {
   char b[32];
-  SpanText(b, sizeof b, 2, 8);  CHECK(eq(b, "Tuned 2.0-8.0 V"));
-  SpanText(b, sizeof b, 0, 10); CHECK(eq(b, "Tuned 0.0-10.0 V"));
+  CHECK(kPointMv == 1200);                                   // the Xenomorpher's table
+  SpanText(b, sizeof b, 2, 8);  CHECK(eq(b, "Tuned 2.4-9.6 V"));
+  SpanText(b, sizeof b, 0, 10); CHECK(eq(b, "Tuned 0.0-12.0 V"));
   CHECK((int)strlen(b) <= kLineChars);
 
   Lines l;
   FailLines(OscTune::Fail::NO_SIGNAL, 6, &l);
-  CHECK(eq(l.a, "No signal at 6 V")); CHECK(eq(l.b, ""));
-  FailLines(OscTune::Fail::NO_CONVERGE, 3, &l);
-  CHECK(eq(l.a, "Not converging at 3 V")); CHECK(eq(l.b, ""));
-  FailLines(OscTune::Fail::NO_CONVERGE, 10, &l);            // 22 characters on one line
-  CHECK(eq(l.a, "Not converging")); CHECK(eq(l.b, "at 10 V"));
+  CHECK(eq(l.a, "No signal at 7.2 V")); CHECK(eq(l.b, ""));
+  FailLines(OscTune::Fail::NO_CONVERGE, 5, &l);
+  CHECK(eq(l.a, "Not converging at 6 V")); CHECK(eq(l.b, ""));
+  FailLines(OscTune::Fail::NO_CONVERGE, 3, &l);             // 23 characters on one line
+  CHECK(eq(l.a, "Not converging")); CHECK(eq(l.b, "at 3.6 V"));
+  FailLines(OscTune::Fail::NO_CONVERGE, 10, &l);
+  CHECK(eq(l.a, "Not converging")); CHECK(eq(l.b, "at 12 V"));
   FailLines(OscTune::Fail::NO_RANGE, -1, &l);
   CHECK(eq(l.a, "No usable range")); CHECK(eq(l.b, ""));
   FailLines(OscTune::Fail::ABORTED, 4, &l);

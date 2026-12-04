@@ -4,7 +4,12 @@
 // frequency reading and hands it to OnReading(). The run scans the 11 per-octave
 // points to find the span where the oscillator sounds, then walks each span
 // point's DAC code until the measured pitch sits on the line through the first
-// span point (1.2 or 1.0 V/oct, one volt per point), and extrapolates the rest.
+// span point, and extrapolates the rest.
+//
+// The table points are point_mv apart (1200 on the Xenomorpher, whose pitch path
+// is natively 1.2 V/oct). The oscillator takes 1200 mV (Scale::V1_2) or 1000 mV
+// (Scale::V1) per octave, so each point is point_mv / that many octaves above the
+// one before: whole octaves for a 1.2 V/oct oscillator on the Xenomorpher.
 #pragma once
 #include <stdint.h>
 #include "ScopeFreq.h"  // ScopeFreq::Log2, libm-free
@@ -33,9 +38,9 @@ struct Outcome {
 
 class Run {
  public:
-  void Start(const uint16_t plain[kPoints], Scale s) {
+  void Start(const uint16_t plain[kPoints], Scale s, uint16_t point_mv = 1200) {
     for (int k = 0; k < kPoints; ++k) { plain_[k] = plain[k]; out_.table[k] = plain[k]; usable_[k] = false; scan_log_[k] = 0; }
-    vpo_ = (s == Scale::V1) ? 1.0 : 1.2;
+    oct_per_point_ = (double)(point_mv ? point_mv : 1200) / ((s == Scale::V1) ? 1000.0 : 1200.0);
     out_.fail = Fail::NONE; out_.point = 0; out_.first = -1; out_.last = -1;
     phase_ = Phase::SCAN;
     pt_ = 0; code_ = plain_[0];
@@ -106,7 +111,7 @@ class Run {
     Evaluate(scan_log_[k]);
   }
 
-  int DcodePerVolt(int k) const {
+  int DcodePerPoint(int k) const {
     return k < kPoints - 1 ? (int)plain_[k + 1] - (int)plain_[k]
                            : (int)plain_[k] - (int)plain_[k - 1];
   }
@@ -118,7 +123,7 @@ class Run {
 
   void Evaluate(double measured_log) {
     for (;;) {
-      const double target = base_log_ + (double)(pt_ - first_) / vpo_;
+      const double target = base_log_ + (double)(pt_ - first_) * oct_per_point_;
       const double err = target - measured_log;
       const double cents = err * ScopeFreq::kCentsPerOctave;
       if (cents < kTolCents && cents > -kTolCents) {
@@ -130,7 +135,8 @@ class Run {
       }
       if (passes_ >= kMaxPasses) { Fail_(Fail::NO_CONVERGE, pt_); return; }
       ++passes_;
-      double c = (double)code_ + err * vpo_ * (double)DcodePerVolt(pt_);
+      // err octaves are err / oct_per_point_ points
+      double c = (double)code_ + err / oct_per_point_ * (double)DcodePerPoint(pt_);
       if (c < 0) c = 0;
       if (c > 65535) c = 65535;
       code_ = (uint16_t)(c + 0.5);
@@ -155,7 +161,7 @@ class Run {
   double scan_log_[kPoints] = {};
   Outcome out_ = {};
   Phase phase_ = Phase::IDLE;
-  double vpo_ = 1.2;
+  double oct_per_point_ = 1.0;
   int pt_ = 0, first_ = 0, last_ = 0, passes_ = 0, reads_ = 0;
   uint16_t code_ = 0;
   double base_log_ = 0, sum_ = 0, lo_ = 0, hi_ = 0;

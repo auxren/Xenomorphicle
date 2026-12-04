@@ -96,7 +96,7 @@ FLASHMEM void OscTuneScreen::Start() {
   ScopeFreqSvc::Select(ScopeSources::SRC_IN_L);
   selected_ = true;
   have_last_ = false;
-  run_.Start(OC::calibration_data.dac.calibrated_octaves[phys_], scale_);
+  run_.Start(OC::calibration_data.dac.calibrated_octaves[phys_], scale_, OscTuneGlue::kPointMv);
   HoldNext();
   editing_ = false;
   view_ = View::RUNNING;

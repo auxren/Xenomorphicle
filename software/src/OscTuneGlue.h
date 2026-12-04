@@ -17,9 +17,10 @@ constexpr double kMaxSigmaCents = 2.0;
 // No new counter result this long after the settle: taken as "no signal", so a
 // counter that publishes nothing cannot hang the run.
 constexpr uint32_t kReadTimeoutMs = 3000;
-// Volts per table point, as the texts name them. The plan's constraint: on the
-// Xenomorpher (kOctaveZero == 0, OCTAVES == 10) table point k is k volts.
-constexpr int kPointMv = 1000;
+// The spacing of the DAC table's points on the Xenomorpher: point k is k x 1.2 V
+// (CalRoutineMath.h kNodeMv; the calibration record's octave_mv). Handed to the
+// run and used for the voltages in the texts.
+constexpr int kPointMv = 1200;
 constexpr int kLineChars = 21;  // 128 px of 6 px characters
 constexpr int kOutputs = 8;
 
@@ -74,14 +75,14 @@ inline int ClampPoint(int point) {
   return point < 0 ? 0 : point >= OscTune::kPoints ? OscTune::kPoints - 1 : point;
 }
 
-// The voltage of a table point: "6", or "6.0" with tenths forced.
+// The voltage of a table point: "6" or "7.2", or "6.0" with tenths forced.
 inline void PointVolts(char *out, size_t n, int point, bool tenths) {
   const int t = (ClampPoint(point) * kPointMv + 50) / 100;
   if (tenths || t % 10) snprintf(out, n, "%d.%d", t / 10, t % 10);
   else snprintf(out, n, "%d", t / 10);
 }
 
-// "Tuned 2.0-8.0 V"
+// "Tuned 2.4-9.6 V"
 inline void SpanText(char *out, size_t n, int first, int last) {
   char a[8], b[8];
   PointVolts(a, sizeof a, first, true);
@@ -90,8 +91,8 @@ inline void SpanText(char *out, size_t n, int first, int last) {
 }
 
 // A failed run in one or two lines of at most kLineChars: the reason, and the
-// point where it has one ("No signal at 6 V"). The place moves to the second
-// line only when the two do not fit one ("Not converging" / "at 10 V").
+// point where it has one ("No signal at 7.2 V"). The place moves to the second
+// line only when the two do not fit one ("Not converging" / "at 3.6 V").
 struct Lines { char a[32]; char b[32]; };
 inline void FailLines(OscTune::Fail f, int point, Lines *o) {
   const char *reason = "";
