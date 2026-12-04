@@ -24,13 +24,13 @@ STRETCH_MARGIN_US = 2.0      # SCL low longer than HALF_BIT+margin = a stretch
 V_IL_MV = 1000.0             # I2C 0.3*3.3 V: below this is a logic 0
 V_IH_MV = 2300.0             # I2C 0.7*3.3 V: above this is a logic 1
 SETTLE_US = 1.0              # a level must hold >= this (min 2 samples) to count
-# tx_start is stamped by the firmware right before Wire.endTransmission(), after
-# any wait for an idle bus. From there to our START on the wire: a few us to fill
-# the FIFO and the LPI2C START set-up (about 5 us at 100 kHz), plus one or two
-# samples of ADC phase. So our START is the first one in this tight window; a
-# START that precedes it belongs to a frame that was already running.
-OUR_START_BEFORE_US = 2.0    # our START may not be earlier than tx_start - this
-OUR_START_AFTER_US = 30.0    # ... nor later than tx_start + this
+# tx_start is stamped by the firmware just before Wire.endTransmission(), which
+# first waits for an idle bus (up to 16 ms), and tx_end right after it returns.
+# Our START is in [tx_start, tx_end], and it is the first START there whose
+# address byte equals the first byte of tx=. A frame that was already running
+# or one from a third party carries another address (or lies outside). The
+# margin covers the ADC sampling phase at either end of the window.
+OUR_WINDOW_MARGIN_US = 2.0
 HOLD_TAIL_US = 2.0           # a low <= this that touches a slot start is the previous
                              # bit's driver letting go (I2C data hold), not a new low
 
@@ -49,6 +49,7 @@ class Block:
         self.cause = "?"
         self.tx = None           # list of ints, or None
         self.tx_start = -1
+        self.tx_end = -1
         self.extra = {}          # unknown / informational keys
         self.sda_codes = []
         self.scl_codes = []
@@ -94,7 +95,8 @@ def _finish(blk, hdr, end_n):
     blk.cause = hdr.get("cause", "?")
     blk.tx = _parse_tx(hdr.get("tx", "-"))
     blk.tx_start = int(hdr.get("tx_start", -1))
-    known = ("rate_hz", "bits", "vref_mv", "n", "trig", "cause", "tx", "tx_start")
+    blk.tx_end = int(hdr.get("tx_end", -1))
+    known = ("rate_hz", "bits", "vref_mv", "n", "trig", "cause", "tx", "tx_start", "tx_end")
     blk.extra = {k: v for k, v in hdr.items() if k not in known}
     if blk.bits not in (8, 10, 12):
         raise DumpError("unsupported bits=%d" % blk.bits)
@@ -232,17 +234,30 @@ def analyze(blk, refs=None):
               if scl[i - 1] and scl[i] and sda[i - 1] and not sda[i]]
     ours_idx = None
     if blk.tx is not None and blk.tx_start >= 0:
-        lo = blk.tx_start - math.ceil(OUR_START_BEFORE_US * 1e-6 * rate)
-        hi = blk.tx_start + math.ceil(OUR_START_AFTER_US * 1e-6 * rate)
-        for s in starts:
-            if s >= lo:
-                if s <= hi:
-                    ours_idx = s
+        m = math.ceil(OUR_WINDOW_MARGIN_US * 1e-6 * rate)
+        lo = blk.tx_start - m
+        hi = n if blk.tx_end < 0 else blk.tx_end + m   # no tx_end: still inside Wire.endTransmission
+        cands = [(s_, _addr_at(s_, sda, scl)) for s_ in starts if lo <= s_ <= hi]
+        for s_, a in cands:
+            if a == blk.tx[0]:
+                ours_idx = s_
                 break
         if ours_idx is None:
-            res["notes"].append("no START within %.0f us of our tx_start (index %d, %+.1f us): "
-                                "our transmit is not on the wire in this record"
-                                % (OUR_START_AFTER_US, blk.tx_start, us(blk.tx_start)))
+            # Arbitration lost inside the address byte: the wire equals ours up to the
+            # bit where we sent 1 and it reads 0, then it is the winner's. A first
+            # difference the other way (we drive 0, wire 1) cannot be us.
+            for s_, a in cands:
+                if a is not None and _lost_in_byte(blk.tx[0], a):
+                    ours_idx = s_
+                    res["notes"].append("our address byte reads 0x%02X on the wire (we sent 0x%02X): "
+                                        "arbitration lost inside the address" % (a, blk.tx[0]))
+                    break
+        if ours_idx is None:
+            res["notes"].append("our frame not found on the wire: no START with address byte "
+                                "0x%02X (or an AND-compatible one) between tx_start (%+.1f us) and %s"
+                                % (blk.tx[0], us(blk.tx_start),
+                                   "the end of the record" if blk.tx_end < 0
+                                   else "tx_end (%+.1f us)" % us(blk.tx_end)))
     elif blk.tx is not None:
         res["notes"].append("tx_start=-1: our frame began outside the record")
     else:
@@ -331,6 +346,26 @@ def analyze(blk, refs=None):
            prio=0)
     _finalize(res)
     return res
+
+
+def _lost_in_byte(ours, wire):
+    for k in range(7, -1, -1):
+        o, w = (ours >> k) & 1, (wire >> k) & 1
+        if o != w:
+            return o == 1
+    return True
+
+
+def _addr_at(start, sda, scl):
+    """The first byte (8 bits at the SCL rises) after a START, or None if cut short."""
+    val, got = 0, 0
+    for i in range(start + 1, len(sda)):
+        if not scl[i - 1] and scl[i]:
+            val = (val << 1) | sda[i]
+            got += 1
+            if got == 8:
+                return val
+    return None
 
 
 def _refs_txt(r):

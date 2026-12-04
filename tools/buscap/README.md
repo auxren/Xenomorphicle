@@ -23,9 +23,12 @@ and its distance in mV.
 Times are microseconds relative to the trigger sample (an edge is stamped with
 the first sample showing the new level). Per block:
 
-- START / repeated START / STOP. A START is "ours" if it comes within
-  -2..+30 us of `tx_start` (the firmware stamps it right before the transmit really starts, after any wait for an idle bus), otherwise "third party" (with no own frame in the
-  record the origin is "unknown").
+- START / repeated START / STOP. A START is "ours" if it is the first one between `tx_start`
+  (just before `Wire.endTransmission()`, which may then wait for an idle bus) and
+  `tx_end` (right after it returned) whose address byte equals the first byte of
+  `tx=`; if none matches the note says "our frame not found on the wire". Other
+  STARTs are "third party" (with no own frame in the record the origin is
+  "unknown").
 - Every byte in hex with ACK or NACK; byte 0 also as 7-bit address and R/W.
 - `SCL stretch`: SCL low longer than 5 us half bit + 2 us margin (the measured
   length carries about +1 sample of comparator/RC delay).

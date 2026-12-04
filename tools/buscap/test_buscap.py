@@ -282,7 +282,7 @@ class Robustness(unittest.TestCase):
         bus = synth.Bus()
         f = bus.master_frame(synth.T0, synth.TX)
         res = decode(bus.dump(f["t_stop"] + 40, cause="ALF", tx=synth.TX,
-                              tx_start_us=synth.T0 - 800))
+                              tx_start_us=synth.T0 - 800, tx_end_us=synth.T0 - 780))
         self.assertFalse(res["frames"][0]["ours"])
 
 
@@ -313,35 +313,57 @@ class ConsoleNoise(unittest.TestCase):
 
 class OursStart(unittest.TestCase):
     def test_queued_collision_third_party_frame_first(self):
-        # tx_start is stamped after the idle wait: the third-party frame before it is not ours.
+        # tx_start is stamped before Wire's idle wait: a third-party frame lies inside
+        # [tx_start, tx_end] ahead of ours. Its address byte is not ours.
         bus = synth.Bus()
-        bus.master_frame(300.0, [0x20, 0x00, 0x11], drive_mv=synth.THIRD_MV)
+        third = bus.master_frame(300.0, [0x20, 0x00, 0x11], drive_mv=synth.THIRD_MV)
         bus.master_frame(synth.T0, synth.TX, until_slot=5)
         bus.master_frame(synth.T0, OTHER_ALF4, drive_mv=synth.THIRD_MV)
         trig = synth.T0 + 5 + 10 * 7 + 3
-        res = decode(bus.dump(trig, cause="ALF", tx=synth.TX, tx_start_us=synth.T0 - 3))
+        res = decode(bus.dump(trig, cause="ALF", tx=synth.TX, tx_start_us=250.0,
+                              tx_end_us=trig + 20))
+        self.assertGreater(third["t_stop"], 300.0)
         self.assertEqual([f["ours"] for f in res["frames"]], [False, True])
         self.assertEqual(res["alf"]["frame_bit"], 4)
         self.assertEqual(res["alf"]["frame"], 1)
         self.assertIsNone(res["misaligned"])
 
-    def test_third_party_start_just_after_tx_start_is_misaligned_not_alf(self):
-        # Our frame never reached the wire; a third party starts 10 us after tx_start and
-        # sends a 1 where we would send 0. Open-drain cannot do that: not an ALF.
+    def test_third_party_start_with_other_address_is_not_ours(self):
+        # Our frame never reached the wire; a third party starts 10 us after tx_start.
         bus = synth.Bus()
         bus.master_frame(synth.T0 + 10.0, [0x0C, 0x00, 0x22, 0x14, 0xFF], drive_mv=synth.THIRD_MV)
         res = decode(bus.dump(synth.T0 + 5 + 10 * 8 + 10, cause="ALF", tx=synth.TX,
-                              tx_start_us=synth.T0))
+                              tx_start_us=synth.T0, tx_end_us=synth.T0 + 700))
+        self.assertFalse(res["frames"][0]["ours"])
         self.assertIsNone(res["alf"])
-        self.assertIsNotNone(res["misaligned"])
-        self.assertEqual(res["misaligned"]["frame_bit"], 5)
-        self.assertIn("misaligned", "\n".join(e["text"] for e in res["events"]))
-        self.assertNotIn("we drove 0, wire is 1", "\n".join(e["text"] for e in res["events"]))
+        self.assertTrue(any("our frame not found on the wire" in n for n in res["notes"]))
 
-    def test_start_beyond_window_is_not_ours(self):
+    def test_our_frame_lost_entirely(self):
+        bus = synth.Bus()
+        bus.master_frame(100.0, [0x20, 0x00], drive_mv=synth.THIRD_MV)   # before the window
+        res = decode(bus.dump(synth.T0 + 400, cause="OWNTX", tx=synth.TX, tx_start_us=synth.T0,
+                              tx_end_us=synth.T0 + 300))
+        self.assertTrue(all(not f["ours"] for f in res["frames"]))
+        self.assertIsNone(res["alf"])
+        self.assertTrue(any("our frame not found on the wire" in n for n in res["notes"]))
+
+    def test_same_address_third_frame_with_a_one_where_we_drive_zero_is_misaligned(self):
+        # Same address byte, so it is taken as ours; a 1 where we drive 0 is not an ALF.
+        bus = synth.Bus()
+        bus.master_frame(synth.T0 + 10.0, [0x08, 0x04, 0x22, 0x14, 0xFF], drive_mv=synth.THIRD_MV)
+        res = decode(bus.dump(synth.T0 + 5 + 10 * 16 + 10, cause="ALF", tx=synth.TX,
+                              tx_start_us=synth.T0, tx_end_us=synth.T0 + 700))
+        self.assertIsNone(res["alf"])
+        self.assertEqual(res["misaligned"]["frame_bit"], 14)
+        txt = "\n".join(e["text"] for e in res["events"])
+        self.assertIn("misaligned", txt)
+        self.assertNotIn("FIRST MISMATCH", txt)
+
+    def test_start_after_tx_end_is_not_ours(self):
         bus = synth.Bus()
         f = bus.master_frame(synth.T0 + 60.0, synth.TX)
-        res = decode(bus.dump(f["t_stop"] + 40, cause="MANUAL", tx=synth.TX, tx_start_us=synth.T0))
+        res = decode(bus.dump(f["t_stop"] + 40, cause="MANUAL", tx=synth.TX,
+                              tx_start_us=synth.T0, tx_end_us=synth.T0 + 20))
         self.assertFalse(res["frames"][0]["ours"])
 
 

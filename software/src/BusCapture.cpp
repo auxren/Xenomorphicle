@@ -80,6 +80,8 @@ bool tx_valid = false;
 uint8_t tx_len = 0;
 uint8_t tx_buf[kTxMax];
 uint32_t tx_w = 0, tx_cyc = 0, tx_ms = 0;
+bool tx_end_valid = false;
+uint32_t tx_end_w = 0, tx_end_cyc = 0;
 
 uint32_t etc_err = 0, dma_err = 0;       // passes that found an error flag set, since the ring started
 
@@ -137,6 +139,7 @@ FLASHMEM void StartRing() {
   // eviction would overwrite what the DMA wrote
   arm_dcache_flush_delete(ring, kRingBytes);
   tx_valid = false;
+  tx_end_valid = false;
   etc_err = dma_err = 0;
 
   const int32_t step = int32_t((uintptr_t)&IMXRT_ADC_ETC.TRIG[4].RESULT_1_0
@@ -375,12 +378,17 @@ FLASHMEM void FreezeToSlot() {
   r.msr = trig_msr;
   r.overruns = etc_err + dma_err;
   r.tx_start = -1;
+  r.tx_end = -1;
   if (tx_valid && cause != kCauseRecover) {   // recovery is bit-banged: no frame
     r.tx_len = tx_len;
     memcpy(r.tx, tx_buf, tx_len);
     if (uint32_t(stop_ms - tx_ms) < kTxStaleMs) {
       const uint32_t since = SamplesSince(tx_w, end_w, CycToSamples(stop_cyc - tx_cyc), kRingN);
       r.tx_start = int16_t(Rebase(IndexOf(since, f.n), k));
+      if (tx_end_valid) {
+        const uint32_t since_e = SamplesSince(tx_end_w, end_w, CycToSamples(stop_cyc - tx_end_cyc), kRingN);
+        r.tx_end = int16_t(Rebase(IndexOf(since_e, f.n), k));
+      }
     }
   }
   post_exp[s] = uint16_t(est_post > 0xFFFF ? 0xFFFF : est_post);
@@ -476,6 +484,14 @@ void TxStartSlow(uint8_t addr7, const uint8_t* f, uint8_t n) {
   hw::tx_w = hw::WritePos();
   hw::tx_cyc = ARM_DWT_CYCCNT;
   hw::tx_valid = true;
+  hw::tx_end_valid = false;
+}
+
+void TxEndSlow() {
+  if (hw::arm == kArmRecover || !hw::tx_valid) return;
+  hw::tx_end_w = hw::WritePos();
+  hw::tx_end_cyc = ARM_DWT_CYCCNT;
+  hw::tx_end_valid = true;
 }
 
 // ---- main loop -------------------------------------------------------------------

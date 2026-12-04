@@ -32,6 +32,7 @@ extern volatile uint8_t g_phase;
 void PollSlow();
 void TriggerSlow(Cause c);
 void TxStartSlow(uint8_t addr7, const uint8_t* f, uint8_t n);
+void TxEndSlow();
 void ServiceSlow();
 
 // Stops the ring once the post-trigger time is up. Called from the core timer
@@ -44,11 +45,13 @@ inline void Poll() {
 inline void Trigger(Cause c) {
   if (__builtin_expect(g_phase == kRunning, 0)) TriggerSlow(c);
 }
-// True while the ring runs and a trigger or tx record is possible.
-inline bool Armed() { return g_phase == kRunning; }
 // Our master transmit is about to start: address, then the payload (may be null).
 inline void TxStart(uint8_t addr7, const uint8_t* f, uint8_t n) {
   if (__builtin_expect(g_phase == kRunning, 0)) TxStartSlow(addr7, f, n);
+}
+// Wire.endTransmission() has returned: the end of the window that holds our START.
+inline void TxEnd() {
+  if (__builtin_expect(g_phase == kRunning || g_phase == kPost, 0)) TxEndSlow();
 }
 // Main loop: copies a stopped ring into its slot, re-arms for the recovery
 // after an ALF record, gives the hardware back when the capture is over.
@@ -61,10 +64,10 @@ void Console(char c);
 
 #else
 
-inline bool Armed() { return false; }
 inline void Poll() {}
 inline void Trigger(Cause) {}
 inline void TxStart(uint8_t, const uint8_t*, uint8_t) {}
+inline void TxEnd() {}
 inline void Service() {}
 
 #endif

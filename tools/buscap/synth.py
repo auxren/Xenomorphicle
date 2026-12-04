@@ -101,17 +101,18 @@ class Bus:
     def idx(self, t_us):
         return int(round(t_us * self.rate_hz / 1e6))
 
-    def dump(self, trig_us, cause="ALF", tx=None, tx_start_us=None, extra="",
+    def dump(self, trig_us, cause="ALF", tx=None, tx_start_us=None, tx_end_us=None, extra="",
              t_ms=123456, msr=0, overruns=0):
         sda, scl = self.render()
         txs = "-" if tx is None else "".join("%02X" % b for b in tx)
         ts = -1 if tx_start_us is None else self.idx(tx_start_us)
+        te = -1 if tx_end_us is None else self.idx(tx_end_us)
         lines = ["BUSCAP 1",
                  "rate_hz=%d bits=%d vref_mv=%d n=%d trig=%d cause=%s%s"
                  % (self.rate_hz, self.bits, self.vref_mv, self.n, self.idx(trig_us), cause,
                     (" " + extra) if extra else ""),
                  "t_ms=%d msr=%08x overruns=%d" % (t_ms, msr, overruns),
-                 "tx=%s tx_start=%d" % (txs, ts)]
+                 "tx=%s tx_start=%d tx_end=%d" % (txs, ts, te)]
         lines += ["%03X%03X" % (a, b) for a, b in zip(sda, scl)]
         lines.append("END %d" % self.n)
         return "\n".join(lines) + "\n"

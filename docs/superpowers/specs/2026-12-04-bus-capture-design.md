@@ -122,7 +122,7 @@ ASCII lines, `\n` endings:
 BUSCAP 1
 rate_hz=<int> bits=<8|10|12> vref_mv=3300 n=<samples per line> trig=<index> cause=<ALF|RECOVER|OWNTX|MANUAL>
 t_ms=<millis at trigger> msr=<LPI2C1_MSR hex at trigger> overruns=<int>
-tx=<hex bytes, address byte first, or -> tx_start=<index or -1>
+tx=<hex bytes, address byte first, or -> tx_start=<index or -1> tx_end=<index or -1>
 <n lines, oldest sample first: 6 hex digits = SDA code (3) then SCL code (3)>
 END <n>
 ```
@@ -135,8 +135,10 @@ comparing with a frame.
 
 Indices are 0..n-1 in the dumped order (oldest first). Codes are raw ADC
 results at `bits` resolution (mV = code * vref_mv / (2^bits - 1)). `tx_start`
-is the index of the sample taken when our transmit began, -1 if it fell
-outside the record. Unknown `key=value` pairs are ignored by the decoder
+is the index of the sample taken just before `Wire.endTransmission()` (before
+its own wait for an idle bus, so our START may come much later); `tx_end` is
+the index right after it returned, -1 if not yet returned or outside the
+record. The decoder finds our START between the two by its address byte. Unknown `key=value` pairs are ignored by the decoder
 (forward compatible).
 
 ## Decisions left to the builder

@@ -186,6 +186,7 @@ int main() {
     const uint8_t tx[6] = {0x00, 0x04, 0x00, 0x22, 0x14, 0xFF};
     memcpy(r.tx, tx, 6);
     r.tx_start = 1;
+    r.tx_end = 3;
     uint8_t data[4 * 3];
     Pack(data + 0, 0x3FF, 0x3FE);
     Pack(data + 3, 0x3FF, 0x3FF);
@@ -197,7 +198,7 @@ int main() {
         "BUSCAP 1\n"
         "rate_hz=1000000 bits=10 vref_mv=3300 n=4 trig=2 cause=ALF\n"
         "t_ms=123456 msr=01000801 overruns=0\n"
-        "tx=0004002214FF tx_start=1\n"
+        "tx=0004002214FF tx_start=1 tx_end=3\n"
         "3FF3FE\n"
         "3FF3FF\n"
         "0033FD\n"
@@ -208,6 +209,7 @@ int main() {
     r.cause = kCauseRecover;
     r.tx_len = 0;
     r.tx_start = -1;
+    r.tx_end = -1;
     r.n = 1;
     r.trig = 0;
     r.overruns = 3;
@@ -218,7 +220,7 @@ int main() {
           "BUSCAP 1\n"
           "rate_hz=1000000 bits=10 vref_mv=3300 n=1 trig=0 cause=RECOVER\n"
           "t_ms=123456 msr=00ABCDEF overruns=3\n"
-          "tx=- tx_start=-1\n"
+          "tx=- tx_start=-1 tx_end=-1\n"
           "3FF3FE\n"
           "END 1\n");
     // a stop that came too late to keep the trigger says so (extra key; the
@@ -237,7 +239,7 @@ int main() {
     for (uint8_t i = 0; i < 32; ++i) r.tx[i] = i;
     out.clear();
     Dump(r, big, Sink::put, &out);
-    const size_t hdr = out.find("tx_start=-1\n") + 12;
+    const size_t hdr = out.find("tx_end=-1\n") + 10;
     CHECK(out.size() == hdr + kRingN * 7 + strlen("END 4096\n"));
     CHECK(out.compare(hdr + 7 * 1027, 7, "003100\n") == 0);     // sample 1027: sda 0x003, scl 0x100
     CHECK(out.compare(out.size() - 9, 9, "END 4096\n") == 0);

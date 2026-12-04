@@ -175,6 +175,7 @@ struct Record {
   uint8_t tx_len;      // 0 = no frame ("tx=-")
   uint16_t n, trig;    // samples per line; index of the sample at the trigger
   int16_t tx_start;    // index of the sample at the start of our transmit, -1 = outside
+  int16_t tx_end;      // index when Wire.endTransmission() returned, -1 = not yet / outside
   uint32_t rate_hz, t_ms, msr, overruns;
   uint8_t tx[kTxMax];
 };
@@ -226,6 +227,7 @@ inline void Dump(const Record& r, const uint8_t* packed, SinkFn sink, void* ctx)
     o.ch('-');
   }
   o.str(" tx_start="); o.sdec(r.tx_start);
+  o.str(" tx_end="); o.sdec(r.tx_end);
   o.ch('\n');
   o.flush();
   for (uint32_t i = 0; i < r.n; ++i) {

@@ -96,22 +96,15 @@ static uint32_t alf_clean = 0, alf_limbo_n = 0;
 static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0, uint8_t addr7 = 0) {
   EtxStats &e = etx_stats;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;
-  // Wire.endTransmission() waits for an idle bus first (wait_idle, up to
-  // 16 ms). When a capture is armed, wait here the same way, so that the
-  // recorded start of our frame (and the OWNTX trigger) is the moment the
-  // transmit really starts, not the moment a queued frame is first requested.
-  // Same exit conditions as wait_idle: BBF clear or MBF set; on the 16 ms
-  // bound Wire's own path (force_clock) runs as before. Disarmed: nothing.
-  if (BusCap::Armed()) {
-    const uint32_t w0 = millis();
-    while ((LPI2C1_MSR & (LPI2C_MSR_BBF | LPI2C_MSR_MBF)) == LPI2C_MSR_BBF && millis() - w0 <= 16) {
-    }
-  }
+  // tx_start is stamped here, before Wire.endTransmission()'s own idle wait
+  // (up to 16 ms); tx_end right after it returns. The decoder finds our START
+  // between the two by its address byte. The bus path is identical when armed.
   BusCap::TxStart(addr7, f, n);
   BusCap::Trigger(BusCap::kCauseOwnTx);
   const uint32_t t0 = micros();
   const uint8_t r = Wire.endTransmission();
   const uint32_t dt = micros() - t0;
+  BusCap::TxEnd();
   BusCap::Poll();
   if (r == 0 || r == 2) last_stop_us = micros() | 1;  // Wire ended with our STOP
   if (dt > e.max_us) e.max_us = dt;
