@@ -5,6 +5,7 @@ Sends to the "Xenomorpher" USB MIDI port (needs `pip install mido python-rtmidi`
 Usage: linn_mpe_script.py PHASE [--port NAME]
 Phases:
   octaves  Mono: hold C1, C2, C3 (MIDI 24/36/48) 6 s each on ch2 -> out A 0.000/1.200/2.400 V
+           (Pitch scale 1.2 V/oct, the default; at 1 V/oct 0.000/1.000/2.000 V)
   bend     Mono: MCM + RPN0=48, hold C2, bend ch2 to +full over 3 s (-> about +48 st), back
   rpn24    RPN0=24 on ch2 then the same bend: travel halves
   poly     5 fingers ch2..ch6 (steal in Poly 4), release in order, then velocity-0 note-off

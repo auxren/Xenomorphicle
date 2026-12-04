@@ -14,6 +14,12 @@
 
 namespace linn {
 
+// Output values are o_C pitch units: 128 a semitone, 1536 an octave. The
+// Xenomorpher's pitch path is natively 1.2 V/oct (its calibration points are
+// 1.2 V apart, CalRoutineMath.h), so 1536 units reach the jack as 1.2 V and
+// kFullScale (10 octaves) is 12 V, not 10 V. Gate, pulse, clock and the 7-bit
+// expression outputs (pressure, Y, velocity, faders) at kFullScale therefore
+// swing to about 12 V.
 constexpr int32_t kFullScale = 15360;
 constexpr uint8_t kMaxHeld = 16;
 constexpr uint8_t kMaxVoices = 4;
@@ -252,6 +258,19 @@ inline void SetPitchTo(Settings& s, uint8_t bus) {
   s.pitch_bus = bus > 2 ? 0 : bus;
 }
 
+// Whether a tuned output uses its oscillator Tune table (the o_C "Auto"
+// tuning). The table corrects pitch, so only the pitch-like functions take it:
+// on a gate, pressure or fader output it would only bend the level.
+inline bool TunedFnUsesCorrection(uint8_t fn) {
+  return fn == FN_PITCH || fn == FN_NOTE || fn == FN_BEND;
+}
+
+// Output `out` (panel order, 0..7) in the current mode: tuned and pitch-like.
+inline bool UsesTuneCorrection(const Settings& s, uint8_t out, bool tuned) {
+  if (!tuned || out >= kOutputs || s.mode >= MODE_COUNT) return false;
+  return TunedFnUsesCorrection(s.layout[s.mode][out].fn);
+}
+
 // Stored layouts from before bend got its own output: the retired Slide
 // becomes Pitch. Call after loading, before validating.
 inline void MigrateLegacy(Settings& s) {
@@ -418,22 +437,22 @@ class Engine {
       const ChanState& c = t_.Chan(w.ch);
       p += (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
     }
-    if (s.scale_1v2) p = p * 6 / 5;
+    if (!s.scale_1v2) p = p * 5 / 6;   // 1.2 V/oct is native; 1 V/oct is 5/6 of it
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;
     return p;
   }
 
-  // The voice's channel bend, on its own output: rests at mid-scale (5 V)
+  // The voice's channel bend, on its own output: rests at mid-scale (6 V)
   // and moves at the pitch scale, so patched into a pitch input it bends in
-  // tune (+-48 semitones fit 0..10 V at both scales). No note: mid-scale.
+  // tune (+-48 semitones fit 0..12 V at both scales). No note: mid-scale.
   int32_t Bend(const Settings& s, const View& w) const {
     int32_t b = 0;
     if (w.valid) {
       const ChanState& c = t_.Chan(w.ch);
       b = (int32_t)c.bend * c.range / 64;    // bend * range * 128 / 8192
     }
-    if (s.scale_1v2) b = b * 6 / 5;
+    if (!s.scale_1v2) b = b * 5 / 6;   // as Pitch()
     int32_t p = kFullScale / 2 + b;
     if (p < 0) p = 0;
     if (p > kFullScale) p = kFullScale;

@@ -153,6 +153,9 @@ suite test_scope_fmt
 suite test_fwcard_screen
 suite test_xy_chord
 suite test_bus_release
+suite test_tune_store
+suite test_osc_tune
+suite test_osc_tune_glue
 suite test_linn_no_bus
 suite test_scope_freq_line          -include host_stubs/nofloat_printf.h ../src/ScopeFreqLine.cpp
 suite test_scope_freq_service       -pthread ../src/ScopeFreqService.cpp ../src/ScopeFreqLine.cpp ../src/ScopeSources.cpp

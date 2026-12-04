@@ -141,18 +141,28 @@ static void test_default_layouts_match_spec() {
   CHECK(s.layout[MODE_FADERS][3].fn == FN_FADER && s.layout[MODE_FADERS][3].arg == 3);
 }
 
+// The Xenomorpher's pitch path is natively 1.2 V/oct (calibration points are
+// 1.2 V apart): 1536 units an octave reach the DAC as 1.2 V. So 1.2 V/oct is
+// the plain value and 1 V/oct is 5/6 of it.
 static void test_pitch_1v2_scaling() {
   Settings s = mkp(); Engine e; e.Reset(s);
-  e.OnMessage(0x90, 36, 100, 0);
-  CHECK(e.Value(s, 0, 0) == 1843);
-  s.scale_1v2 = false;
+  e.OnMessage(0x90, 36, 100, 0);                      // 12 semitones above base
   CHECK(e.Value(s, 0, 0) == 1536);
+  s.scale_1v2 = false;
+  CHECK(e.Value(s, 0, 0) == 1280);
+  e.OnMessage(0x90, 48, 100, 0);                      // two octaves
+  CHECK(e.Value(s, 0, 0) == 2560);
+  s.scale_1v2 = true;
+  CHECK(e.Value(s, 0, 0) == 3072);
 }
 
 static void test_pitch_clamps() {
   Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x90, 127, 100, 0);
+  CHECK(e.Value(s, 0, 0) == (127 - 24) * 128);         // 10.3 V: inside 12 V
+  e.OnMessage(0xE0, 0x7F, 0x7F, 0);                    // + 48 semitones of bend
   CHECK(e.Value(s, 0, 0) == kFullScale);
+  e.OnMessage(0xE0, 0x00, 0x40, 0);
   e.OnMessage(0x90, 12, 100, 0);
   CHECK(e.Value(s, 0, 0) == 0);
 }
@@ -163,7 +173,7 @@ static void test_pitch_includes_bend() {
   Settings s = mkp(); Engine e; e.Reset(s);
   e.OnMessage(0x91, 48, 100, 0);
   e.OnMessage(0xE1, 0x7F, 0x7F, 0);
-  int32_t want = (24 + 48) * 128 * 6 / 5, got = e.Value(s, 0, 0);
+  int32_t want = (24 + 48) * 128, got = e.Value(s, 0, 0);
   CHECK(got >= want - 2 && got <= want + 2);
   s.mode = MODE_POLY4; Engine p; p.Reset(s);          // every mode
   p.OnMessage(0x91, 48, 100, 0);
@@ -179,10 +189,10 @@ static void test_note_output_ignores_bend() {
   CHECK(e.Value(s, 5, 0) == 0);                       // no note yet
   e.OnMessage(0x91, 48, 100, 0);
   e.OnMessage(0xE1, 0x7F, 0x7F, 0);
-  CHECK(e.Value(s, 5, 0) == 24 * 128 * 6 / 5);
+  CHECK(e.Value(s, 5, 0) == 24 * 128);
 }
 
-// Bend: rests at mid-scale (5 V), moves at the pitch scale, clamps to 0..10 V.
+// Bend: rests at mid-scale (6 V), moves at the pitch scale, clamps to 0..12 V.
 static void test_bend_output() {
   Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
   CHECK(s.layout[MODE_MONO][7].fn == FN_BEND);
@@ -190,19 +200,19 @@ static void test_bend_output() {
   CHECK(e.Value(s, 7, 0) == mid);                      // no note yet
   e.OnMessage(0xE1, 0x00, 0x60, 0);                    // +4096 = +24 st at range 48
   e.OnMessage(0x91, 60, 100, 0);
-  CHECK(e.Value(s, 7, 0) == mid + 24 * 128 * 6 / 5);
-  s.scale_1v2 = false;
   CHECK(e.Value(s, 7, 0) == mid + 24 * 128);
+  s.scale_1v2 = false;
+  CHECK(e.Value(s, 7, 0) == mid + 24 * 128 * 5 / 6);
   s.scale_1v2 = true;
-  e.OnMessage(0xE1, 0x7F, 0x7F, 0);                    // full up, inside 10 V
+  e.OnMessage(0xE1, 0x7F, 0x7F, 0);                    // full up: +48 st, inside 12 V
   const int32_t up = e.Value(s, 7, 0);
-  CHECK(up > mid + 7360 && up <= kFullScale);
-  e.OnMessage(0xE1, 0x00, 0x00, 0);                    // full down, inside 0 V
+  CHECK(up == mid + 8191 * 48 / 64 && up <= kFullScale);
+  e.OnMessage(0xE1, 0x00, 0x00, 0);                    // full down: -48 st, inside 0 V
   const int32_t dn = e.Value(s, 7, 0);
-  CHECK(dn >= 0 && dn < mid - 7360);
+  CHECK(dn == mid - 8192 * 48 / 64 && dn >= 0);
   e.OnMessage(0xE1, 0x00, 0x40, 0);
   CHECK(e.Value(s, 7, 0) == mid);                      // centre
-  CHECK(e.Value(s, 0, 0) == 36 * 128 * 6 / 5);         // A: note + centred bend
+  CHECK(e.Value(s, 0, 0) == 36 * 128);         // A: note + centred bend
 }
 
 static void test_mono_last_note_and_return() {
@@ -214,10 +224,10 @@ static void test_mono_last_note_and_return() {
   int32_t p64 = e.Value(s, 0, 2);
   e.OnMessage(0x82, 64, 0, 3);
   CHECK(e.Value(s, 1, 4) == kFullScale);
-  int32_t want = ((60 - 24) * 128 + 4096 * 48 / 64) * 6 / 5;   // note + bend
+  int32_t want = ((60 - 24) * 128 + 4096 * 48 / 64);   // note + bend
   CHECK(e.Value(s, 0, 4) == want);
   CHECK(p64 != e.Value(s, 0, 4));
-  CHECK(e.Value(s, 7, 4) == kFullScale / 2 + 4096 * 48 / 64 * 6 / 5);  // bend on H
+  CHECK(e.Value(s, 7, 4) == kFullScale / 2 + 4096 * 48 / 64);  // bend on H
   e.OnMessage(0x81, 60, 0, 5);
   CHECK(e.Value(s, 1, 6) == 0);
   CHECK(e.Value(s, 0, 6) == want);             // keeps last pitch
@@ -253,14 +263,14 @@ static void test_poly_free_voice_released_longest_ago() {
   e.OnMessage(0x81, 42, 0, 1);   // voice 2 freed first
   e.OnMessage(0x81, 40, 0, 2);   // voice 0 freed later
   e.OnMessage(0x91, 70, 100, 3);
-  CHECK(e.Value(s, 4, 500) == ((70 - 24) * 128) * 6 / 5);   // voice 2
+  CHECK(e.Value(s, 4, 500) == ((70 - 24) * 128));   // voice 2
   CHECK(!e.VoiceGate(0));
 }
 
 static void test_steal_oldest_and_release_of_stolen_note_is_ignored() {
   Settings s = mk(MODE_POLY4); Engine e; e.Reset(s);
   for (uint8_t n = 0; n < 5; ++n) e.OnMessage(0x91, 40 + n, 100, 100);
-  CHECK(e.Value(s, 0, 500) == ((44 - 24) * 128) * 6 / 5);
+  CHECK(e.Value(s, 0, 500) == ((44 - 24) * 128));
   CHECK(e.Value(s, 1, 100) == 0);
   CHECK(e.Value(s, 1, 100 + kRetrigTicks - 1) == 0);
   CHECK(e.Value(s, 1, 100 + kRetrigTicks) == kFullScale);
@@ -351,7 +361,7 @@ static void test_release_voices_keeps_rpn_range_and_faders() {
   e.OnMessage(0x91, 48, 100, 0);
   e.OnMessage(0xE1, 0x7F, 0x7F, 0);
   s.scale_1v2 = false;
-  int32_t want = kFullScale / 2 + 24 * 128, got = e.Value(s, 1, 0);
+  int32_t want = kFullScale / 2 + 24 * 128 * 5 / 6, got = e.Value(s, 1, 0);
   CHECK(got >= want - 2 && got <= want + 2);
 }
 
@@ -493,6 +503,26 @@ static void test_set_pitch_to_leaves_outputs() {
   CHECK(s.pitch_bus == 0);
 }
 
+// Ruling 9: an output uses its oscillator Tune table (Tuning = Auto) only when
+// it is tuned AND carries a pitch-like function in the current mode.
+static void test_tune_correction_only_on_pitch_outputs() {
+  Settings s = mk(MODE_MONO);                         // A Pitch, B Gate, H Bend
+  CHECK(UsesTuneCorrection(s, 0, true));              // tuned A on Pitch: Auto
+  CHECK(!UsesTuneCorrection(s, 1, true));             // tuned B on Gate: Dflt
+  CHECK(!UsesTuneCorrection(s, 0, false));            // untuned A on Pitch: Dflt
+  CHECK(UsesTuneCorrection(s, 7, true));              // tuned H on Bend: Auto
+  s.layout[MODE_MONO][5] = Assign{FN_NOTE, 0};
+  CHECK(UsesTuneCorrection(s, 5, true));              // Note is pitch too
+  s.mode = MODE_FADERS;                               // A becomes a Fader: Dflt
+  CHECK(s.layout[MODE_FADERS][0].fn == FN_FADER);
+  CHECK(!UsesTuneCorrection(s, 0, true));
+  CHECK(!UsesTuneCorrection(s, 8, true));             // out of range
+  CHECK(TunedFnUsesCorrection(FN_PITCH) && TunedFnUsesCorrection(FN_NOTE) &&
+        TunedFnUsesCorrection(FN_BEND));
+  CHECK(!TunedFnUsesCorrection(FN_GATE) && !TunedFnUsesCorrection(FN_PRESSURE) &&
+        !TunedFnUsesCorrection(FN_FADER) && !TunedFnUsesCorrection(FN_OFF));
+}
+
 int main() {
   test_set_pitch_to_leaves_outputs();
   test_migrate_legacy_slide();
@@ -515,6 +545,7 @@ int main() {
   test_cc123_cc120_release_channel();
   test_default_layouts_match_spec();
   test_pitch_1v2_scaling();
+  test_tune_correction_only_on_pitch_outputs();
   test_pitch_clamps();
   test_pitch_includes_bend();
   test_note_output_ignores_bend();

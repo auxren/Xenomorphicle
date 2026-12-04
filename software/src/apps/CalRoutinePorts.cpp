@@ -21,6 +21,9 @@
 #include "../OC_calibration.h"
 #include "../OC_config.h"
 #include "../OC_global_settings.h"
+#include "../OC_apps.h"
+#include "../TuneStore.h"
+#include "../TuneScale.h"
 #include "../OC_gpio.h"
 #include "../src/drivers/EEPROMStorage.h"
 #include "../CvMeter.h"
@@ -484,6 +487,11 @@ FLASHMEM void Save_::ResetAutotune() {
     ch.valid = false;
     for (auto &v : ch.calibrated_octaves) v = 0;
   }
+  for (auto &s : OC::autotune_scale) s = 0;
+  // Persist the clear: the new DAC table invalidates every oscillator table,
+  // and a reset held in RAM only came back from GLOBALS.CFG on the next boot.
+  // Runs from AppCalRoutine::Loop() (loop context); hands the config map back.
+  OC::SaveGlobalSettingsNow();
 }
 
 FLASHMEM void Save_::ReloadInputs() { InputCal::Reload(); }

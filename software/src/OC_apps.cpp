@@ -32,6 +32,8 @@
 #include "OC_app_switcher.h"
 #include "OC_global_settings.h"
 #include "ScopeSettings.h"
+#include "TuneStore.h"
+#include "TuneScale.h"
 #include "util/util_misc.h"
 #include "util/util_settings.h"
 #include "util/util_integer_sequences.h"
@@ -263,21 +265,44 @@ void BuildGlobalSettingsValues() {
   }
 #endif
 
-  // Auto Calibration Data
-  /*
-  for (size_t i = 0; i < DAC_CHANNEL_COUNT; ++i) {
-    data = 0;
-    PhzConfig::setValue(AUTOCAL_KEY | (0xff - i), auto_calibration_data[i].use_auto_calibration_);
+}
+#endif // __IMXRT1062__
 
-    for (size_t oct = 0; oct < OCTAVES + 1; ++oct) {
-      Pack(data, PackLocation{(oct & 0x3) * 16, 16}, auto_calibration_data[i].auto_calibrated_octaves[oct]);
-      if ((oct & 0x3) == 0x3) {
-        PhzConfig::setValue(AUTOCAL_KEY | (i << 4) | (oct >> 2), data);
-        data = 0;
-      }
+#ifdef __IMXRT1062__
+// Oscillator Tune table and scale. Hardware state (it describes the
+// oscillator patched right now), not preset state: written only by the
+// GLOBALS.CFG save, read only at boot. Preset capture/recall never touch it.
+FLASHMEM
+static void SaveTuneTablesToConfig() {
+  for (size_t ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
+    const auto &t = global_settings.autotune_calibration_data.channels[ch];
+    TuneStore::Words w = TuneStore::Pack(t.valid, autotune_scale[ch], t.calibrated_octaves);
+    PhzConfig::setValue(AUTOCAL_KEY | (0xff - ch), w.meta);
+    for (size_t k = 0; k < 3; ++k)
+      PhzConfig::setValue(AUTOCAL_KEY | (ch << 4) | k, w.pts[k]);
+  }
+}
+
+FLASHMEM
+static void RestoreTuneTablesFromConfig() {
+  // Oscillator Tune tables. Absent or unreadable keys leave the channel
+  // Reset with scale 0; nothing else (calibration, input curves) is touched.
+  for (size_t ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
+    auto &t = global_settings.autotune_calibration_data.channels[ch];
+    t.Reset();
+    autotune_scale[ch] = 0;
+    TuneStore::Words w = {0, {0, 0, 0}};
+    bool have = PhzConfig::getValue(AUTOCAL_KEY | (0xff - ch), w.meta);
+    for (size_t k = 0; have && k < 3; ++k)
+      have = PhzConfig::getValue(AUTOCAL_KEY | (ch << 4) | k, w.pts[k]);
+    uint16_t pts[TuneStore::kPoints];
+    bool valid = false;
+    uint8_t scale = 0;
+    if (have && TuneStore::Unpack(w, &valid, &scale, pts) && valid) {
+      t.CopyFrom(pts);
+      autotune_scale[ch] = scale;
     }
   }
-  */
 }
 #endif // __IMXRT1062__
 
@@ -290,6 +315,7 @@ static void SaveGlobalSettings() {
   PhzConfig::load_config(); // use default config file
 
   BuildGlobalSettingsValues();
+  SaveTuneTablesToConfig();
 
   // export user scales as Scala files alongside the config
   if (SDcard_Ready) {
@@ -403,6 +429,25 @@ FLASHMEM void BuildAppData(AppData &out) {
     }
   }
   APPS_SERIAL_PRINTLN("App settings used: %u/%u", out.used, EEPROM_APPDATA_BINARY_SIZE);
+}
+
+// For code outside this file that changes global state it must not lose at
+// run time (OscTuneScreen, Cal Routine's save, the References autotuner: the
+// autotune tables and their scale). Loop context only.
+//
+// SaveGlobalSettings() leaves PhzConfig's one in-RAM map holding GLOBALS.CFG.
+// A live app may own that map (Quadrants keeps its bank there and saves it with
+// save_config(bank_filename); Captain keeps CAPTAIN.DAT), so hand it back the
+// way every other runtime GLOBALS writer does. CONFIG_RELOAD, not
+// DispatchConfigHandback(): that sends an open app RESUME, which closes the I/O
+// menu (and the Tune screen it hosts) and drops held voices. CONFIG_RELOAD only
+// re-owns the map; apps that keep no file in it ignore it.
+FLASHMEM void SaveGlobalSettingsNow() {
+  SaveGlobalSettings();
+#ifdef __IMXRT1062__
+  if (app_switcher.current_app())
+    app_switcher.current_app()->DispatchAppEvent(APP_EVENT_CONFIG_RELOAD);
+#endif
 }
 
 FLASHMEM void SaveAppData() {
@@ -914,6 +959,7 @@ bool AppSwitcher::Init(bool reset_settings) {
 
     if (global_settings.valid) {
       RestoreGlobalSettingsFromConfig(scala_loaded_mask);
+      RestoreTuneTablesFromConfig();
     }
 
 

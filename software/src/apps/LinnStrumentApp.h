@@ -27,6 +27,13 @@
 #include "../LinnRxRing.h"
 #include "../LinnEngine.h"
 #include "../LinnClock.h"
+#include "../OscTuneScreen.h"
+#include "../TuneScale.h"
+
+// The panel output's physical DAC channel (apps/CalRoutinePorts.cpp). Declared
+// here rather than including CalRoutinePorts.h, which drags the Cal Routine's
+// bus flows into this CV-only app.
+namespace CalRoutinePorts { int PanelOutPhys(int label); }
 
 // Teensy USB device state: nonzero once a host has configured us.
 extern "C" volatile uint8_t usb_configuration;
@@ -60,7 +67,8 @@ public:
 
 protected:
   // Global I/O settings would reach the gate and fader outputs too (1.2x
-  // scaling on a gate, a tuning offset on a fader): the app owns them.
+  // scaling on a gate, a tuning offset on a fader): the app owns them
+  // (ForceScaling). A Tune table applies to whatever its output carries.
   bool io_settings_allowed() const override;
 
 private:
@@ -97,6 +105,12 @@ private:
   bool was_buchla_ = false;
 
   // UI-thread state only.
+  // The oscillator Tune screen (Settings > Tune output). While active() it
+  // draws instead of the app and takes every button and encoder event; it
+  // holds only the output it tunes, so the app keeps playing on the others.
+  OscTuneScreen tune_;
+  bool tune_running_ = false;         // Loop: the run's end re-forces Tuning
+  bool tune_busy_ = false;            // Open was refused: the counter is taken
   uint8_t page_ = 0;
   uint8_t cursor_[5] = {0, 0, 0, 0, 0};
   bool editing_ = false;
@@ -112,6 +126,8 @@ private:
   void DrawSettings() const;
   void DrawClock() const;
   void DrawHelp() const;
+  uint8_t TuneMark(uint8_t o) const;
+  void OpenTune();
   bool Overridden(uint8_t o, bool *is_clock = nullptr) const;
   bool ArgEditable(uint8_t o) const;
   uint8_t ArgLimit(uint8_t fn) const;
@@ -145,11 +161,24 @@ private:
 FLASHMEM bool AppLinnStrument::io_settings_allowed() const { return false; }
 
 FLASHMEM void AppLinnStrument::ForceScaling() {
-  // The engine's output values assume 1 V/oct scaling on every output.
+  // The engine already scales its values (LinnEngine.h: 1536 units an octave
+  // are 1.2 V on this hardware), so no output gets a further scaling.
   OC::IOSettings &io = mutable_io_settings();
   for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch)
     io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_SCALING, ch),
                    OC::VOLTAGE_SCALING_1V_PER_OCT);
+  // An output uses its oscillator Tune table only when it is tuned and carries
+  // Pitch, Note or Bend in the current mode (and the clock bridge has not taken
+  // it); else the Cal Routine table. The layout is in panel order, the setting
+  // and the table by physical DAC channel (IO::Write, DAC::PitchToScaledDAC).
+  // Re-run on every change of mode, layout or clock outputs.
+  for (uint8_t o = 0; o < linn::kOutputs; ++o) {
+    const int phys = CalRoutinePorts::PanelOutPhys(o);
+    const bool tuned = OC::global_settings.autotune_calibration_data.channels[phys].is_valid();
+    const bool use = !Overridden(o) && linn::UsesTuneCorrection(settings_, o, tuned);
+    io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_TUNING, phys),
+                   use ? 1 : 0);   // 1 = "Auto", 0 = "Dflt"
+  }
 }
 
 // Full reset: mode change, a restore, Init. Forgets received bend ranges.
@@ -168,6 +197,7 @@ FLASHMEM void AppLinnStrument::RequestRelease() {
 FLASHMEM void AppLinnStrument::SetMode(linn::Mode m) {
   settings_.mode = m;
   RequestReset();   // Engine caches mode and voice count
+  ForceScaling();   // outputs change function with the mode
 }
 
 FLASHMEM void AppLinnStrument::Init() {
@@ -218,6 +248,9 @@ FLASHMEM void AppLinnStrument::Resume() {
 // high. Act here, with interrupts masked (some callers still have the ISR
 // on): drop every voice, zero the frame and push it to the DACs at once.
 FLASHMEM void AppLinnStrument::Suspend() {
+  // A run in progress is abandoned: its output and the counter go back.
+  if (tune_.active()) { tune_.Close(); ForceScaling(); }
+  tune_running_ = tune_busy_ = false;
   __disable_irq();
   engine_.ReleaseVoices();
   from_linn_.Reset();
@@ -442,6 +475,12 @@ FLASHMEM void AppLinnStrument::Loop() {
   PumpMidiIn(usbHostMIDI[1]);
   PumpMidiIn(MIDI1);
   PumpClockOut();
+  if (tune_.active()) {
+    tune_.Loop(millis());
+    // A run that ends (stored or not) may have changed the table.
+    if (tune_running_ && !tune_.running()) ForceScaling();
+    tune_running_ = tune_.running();
+  }
 }
 
 FLASHMEM void AppLinnStrument::HandleAppEvent(OC::AppEvent event) {
@@ -614,7 +653,7 @@ FLASHMEM bool AppLinnStrument::ArgEditable(uint8_t o) const {
 FLASHMEM uint8_t AppLinnStrument::RowCount() const {
   switch (page_) {
     case 1: return linn::kOutputs;
-    case 2: return 4;
+    case 2: return 5;
     case 3: return clock_.mode == linn::CLOCK_OFF ? 1
                  : clock_.mode == linn::CLOCK_FROM_LINN ? 4 : 3;
     default: return 0;
@@ -674,6 +713,21 @@ FLASHMEM void AppLinnStrument::DrawPlay() const {
   Footer(b);
 }
 
+// Output o's tune state: 0 when its Tune table is not applied, '*' applied,
+// '!' applied but made at the other scale than the app's Pitch scale. Marked
+// only where ForceScaling turns the correction on (tuned, Pitch/Note/Bend in
+// this mode, not taken by the clock bridge): a gate output on a tuned channel
+// is uncorrected and gets no mark. Indexed by the physical DAC channel, as the
+// tables are (OscTuneScreen.cpp).
+FLASHMEM uint8_t AppLinnStrument::TuneMark(uint8_t o) const {
+  const int phys = CalRoutinePorts::PanelOutPhys(o);
+  const bool tuned = OC::global_settings.autotune_calibration_data.channels[phys].is_valid();
+  if (!linn::UsesTuneCorrection(settings_, o, tuned) || Overridden(o)) return 0;
+  const uint8_t at = OC::autotune_scale[phys];
+  const uint8_t want = (uint8_t)(settings_.scale_1v2 ? OscTune::Scale::V1_2 : OscTune::Scale::V1);
+  return (at != 0 && at != want) ? '!' : '*';
+}
+
 FLASHMEM void AppLinnStrument::DrawOutputs() const {
   Chrome("OUTPUTS", nullptr);
   PrintR(126, 2, LinnAppNS::mode_names[settings_.mode]);
@@ -683,12 +737,12 @@ FLASHMEM void AppLinnStrument::DrawOutputs() const {
   for (int o = first; o < first + 5 && o < linn::kOutputs; ++o) {
     const int y = 13 + 8 * (o - first);
     const linn::Assign a = settings_.layout[settings_.mode][o];
-    char l[2] = {(char)('A' + o), 0};
+    const char l[3] = {(char)('A' + o), (char)TuneMark((uint8_t)o), 0};
     graphics.setPrintPos(2, y);
     graphics.print(l);
     bool is_clock = false;
     const bool ov = Overridden(o, &is_clock);
-    graphics.setPrintPos(12, y);
+    graphics.setPrintPos(18, y);
     if (ov) {
       graphics.print(is_clock ? "CLOCK" : "RUN");
     } else {
@@ -699,23 +753,41 @@ FLASHMEM void AppLinnStrument::DrawOutputs() const {
       if (t[0]) { graphics.setPrintPos(100, y); graphics.print(t); }
     }
     if (o == sel && !ov) {
-      if (!editing_) graphics.invertRect(1, y - 1, 8, 9);
-      else if (stage_ == 0) graphics.invertRect(11, y - 1, 74, 9);
+      if (!editing_) graphics.invertRect(1, y - 1, 14, 9);
+      else if (stage_ == 0) graphics.invertRect(17, y - 1, 74, 9);
       else graphics.invertRect(99, y - 1, 20, 9);
     }
   }
   (void)vc;
   const char *r = Overridden(sel) ? nullptr : "R EDIT";
   if (editing_) r = (stage_ == 0 && ArgEditable(sel)) ? "R ARG" : "R DONE";
+  if (TuneMark((uint8_t)sel) == '!') {
+    // The focused output's table was made at the other scale. The note takes
+    // the footer's left side (A still panics); the press promise stays. Kept
+    // to 14 characters so it clears "R EDIT"/"R DONE" at x = 90.
+    const bool at_1v2 = OC::autotune_scale[CalRoutinePorts::PanelOutPhys(sel)] ==
+                        (uint8_t)OscTune::Scale::V1_2;
+    graphics.setPrintPos(2, 55);
+    graphics.print(at_1v2 ? "tuned 1.2V/oct" : "tuned 1V/oct");
+    if (r) PrintR(126, 55, r);
+    return;
+  }
   Footer(r);
 }
 
 FLASHMEM void AppLinnStrument::DrawSettings() const {
   Chrome("SETTINGS", nullptr);
   char b[20];
-  // Four rows, all visible.
-  for (int r = 0; r < 4; ++r) {
+  // Five rows, all visible. The last is an action: R opens the Tune screen.
+  for (int r = 0; r < 5; ++r) {
     const int y = 13 + 8 * r;
+    if (r == 4) {
+      const char *t = tune_busy_ ? "Tune: counter busy" : "Tune output...";
+      graphics.setPrintPos(2, y);
+      graphics.print(t);
+      if (r == cursor_[2]) graphics.invertRect(1, y - 1, 6 * (int)strlen(t) + 2, 9);
+      continue;
+    }
     static const char* const labels[4] = {"Mode", "Pitch scale", "Base note", "Bend range"};
     graphics.setPrintPos(2, y);
     graphics.print(labels[r]);
@@ -736,7 +808,7 @@ FLASHMEM void AppLinnStrument::DrawSettings() const {
       else graphics.invertRect(1, y - 1, 70, 9);
     }
   }
-  Footer(editing_ ? "R DONE" : "R EDIT");
+  Footer(editing_ ? "R DONE" : cursor_[2] == 4 ? (tune_busy_ ? nullptr : "R TUNE") : "R EDIT");
 }
 
 FLASHMEM void AppLinnStrument::DrawClock() const {
@@ -797,6 +869,7 @@ FLASHMEM void AppLinnStrument::DrawHelp() const {
 }
 
 FLASHMEM void AppLinnStrument::DrawMenu() const {
+  if (tune_.active()) { tune_.Draw(); return; }
   switch (page_) {
     case 0: DrawPlay(); break;
     case 1: DrawOutputs(); break;
@@ -832,7 +905,23 @@ FLASHMEM void AppLinnStrument::Panic() {
   panic_until_ms_ = millis() + LinnAppNS::kPanicShowMs;
 }
 
+// Output A, at the app's own Pitch scale. Refused while the Scope app holds
+// the frequency counter: the row says so until the next turn.
+FLASHMEM void AppLinnStrument::OpenTune() {
+  tune_busy_ = !tune_.Open(0, settings_.scale_1v2 ? OscTune::Scale::V1_2 : OscTune::Scale::V1);
+  tune_running_ = false;
+}
+
 FLASHMEM void AppLinnStrument::HandleButtonEvent(const UI::Event &event) {
+  if (tune_.active()) {
+    // A still panics (the screen ignores it); the rest is the screen's.
+    if (event.type == UI::EVENT_BUTTON_PRESS && event.control == OC::CONTROL_BUTTON_UP) Panic();
+    tune_.HandleButton(event);
+    // A Clear, a stop or L BACK may have changed or dropped a table.
+    ForceScaling();
+    tune_running_ = tune_.running();
+    return;
+  }
   if (event.type != UI::EVENT_BUTTON_PRESS) return;
   if (event.control == OC::CONTROL_BUTTON_UP) { Panic(); return; }
   if (event.control != OC::CONTROL_BUTTON_R) return;
@@ -849,7 +938,11 @@ FLASHMEM void AppLinnStrument::HandleButtonEvent(const UI::Event &event) {
       }
       break;
     }
-    case 2: case 3: editing_ = !editing_; break;
+    case 2:
+      if (cursor_[2] == 4) OpenTune();
+      else editing_ = !editing_;
+      break;
+    case 3: editing_ = !editing_; break;
     default: break;
   }
 }
@@ -870,6 +963,7 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       }
       const uint8_t lim = ArgLimit(a.fn);
       if (a.arg >= lim) a.arg = lim - 1;
+      ForceScaling();   // a Pitch output may have become a Gate, or back
     } else {
       a.arg = (uint8_t)clampi((int)a.arg + dir, 0, (int)ArgLimit(a.fn) - 1);
     }
@@ -882,7 +976,7 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       }
       case 1: settings_.scale_1v2 = !settings_.scale_1v2; break;
       case 2: settings_.base_note = (uint8_t)clampi((int)settings_.base_note + dir * mag, 0, 127); break;
-      default: {
+      case 3: {
         const int b = clampi((int)settings_.bend_default + dir, 1, 96);
         // Channels whose range the controller sent (RPN 0 / MCM) keep it.
         if (b != (int)settings_.bend_default) { settings_.bend_default = (uint8_t)b; bend_changed_ = true; }
@@ -902,10 +996,13 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
       default: clock_.linn_div = (uint8_t)clampi((int)clock_.linn_div + dir, 0, 2); break;
     }
     SnapOutputsCursor();
+    ForceScaling();   // the clock bridge takes or frees outputs
   }
 }
 
 FLASHMEM void AppLinnStrument::HandleEncoderEvent(const UI::Event &event) {
+  if (tune_.active()) { tune_.HandleEncoder(event); return; }
+  tune_busy_ = false;
   const int dir = event.value > 0 ? 1 : -1;
   if (event.control == OC::CONTROL_ENCODER_L) {
     editing_ = false;   // a turn must never trap you in a page
