@@ -220,10 +220,10 @@ static void test_mono_last_note_and_return() {
   e.OnMessage(0xE1, 0x00, 0x60, 0);            // ch1 bend +4096
   e.OnMessage(0x91, 60, 100, 0);
   e.OnMessage(0x92, 64, 100, 1);
-  CHECK(e.Value(s, 1, 2) == kFullScale);
+  CHECK(e.Value(s, 1, 2) == kLevelMax);
   int32_t p64 = e.Value(s, 0, 2);
   e.OnMessage(0x82, 64, 0, 3);
-  CHECK(e.Value(s, 1, 4) == kFullScale);
+  CHECK(e.Value(s, 1, 4) == kLevelMax);
   int32_t want = ((60 - 24) * 128 + 4096 * 48 / 64);   // note + bend
   CHECK(e.Value(s, 0, 4) == want);
   CHECK(p64 != e.Value(s, 0, 4));
@@ -236,8 +236,8 @@ static void test_mono_last_note_and_return() {
 static void test_mono_pulse_only_on_new_note() {
   Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
   e.OnMessage(0x91, 60, 100, 1000);
-  CHECK(e.Value(s, 6, 1000) == kFullScale);
-  CHECK(e.Value(s, 6, 1000 + kPulseTicks - 1) == kFullScale);
+  CHECK(e.Value(s, 6, 1000) == kLevelMax);
+  CHECK(e.Value(s, 6, 1000 + kPulseTicks - 1) == kLevelMax);
   CHECK(e.Value(s, 6, 1168) == 0);
   e.OnMessage(0x92, 64, 100, 2000);
   e.OnMessage(0x82, 64, 0, 3000);              // return to 60
@@ -249,7 +249,7 @@ static void test_poly4_allocates_distinct_voices() {
   for (uint8_t n = 0; n < 4; ++n) e.OnMessage(0x91 + n, 40 + n * 2, 100, 0);
   int32_t p[4];
   for (uint8_t v = 0; v < 4; ++v) {
-    CHECK(e.Value(s, v * 2 + 1, 1000) == kFullScale);
+    CHECK(e.Value(s, v * 2 + 1, 1000) == kLevelMax);
     CHECK(e.VoiceGate(v));
     p[v] = e.Value(s, v * 2, 1000);
   }
@@ -273,9 +273,9 @@ static void test_steal_oldest_and_release_of_stolen_note_is_ignored() {
   CHECK(e.Value(s, 0, 500) == ((44 - 24) * 128));
   CHECK(e.Value(s, 1, 100) == 0);
   CHECK(e.Value(s, 1, 100 + kRetrigTicks - 1) == 0);
-  CHECK(e.Value(s, 1, 100 + kRetrigTicks) == kFullScale);
+  CHECK(e.Value(s, 1, 100 + kRetrigTicks) == kLevelMax);
   e.OnMessage(0x81, 40, 0, 1000);
-  CHECK(e.Value(s, 1, 1001) == kFullScale);
+  CHECK(e.Value(s, 1, 1001) == kLevelMax);
   CHECK(e.VoiceGate(0));
 }
 
@@ -283,10 +283,10 @@ static void test_poly2x_expression_per_voice() {
   Settings s = mk(MODE_POLY2X); Engine e; e.Reset(s);
   e.OnMessage(0xD2, 30, 0, 0); e.OnMessage(0xD3, 100, 0, 0);
   e.OnMessage(0x92, 60, 90, 0); e.OnMessage(0x93, 64, 90, 0);
-  CHECK(e.Value(s, 2, 500) == 30 * kFullScale / 127);
-  CHECK(e.Value(s, 6, 500) == 100 * kFullScale / 127);
+  CHECK(e.Value(s, 2, 500) == 30 * kLevelMax / 127);
+  CHECK(e.Value(s, 6, 500) == 100 * kLevelMax / 127);
   e.OnMessage(0xB2, 74, 127, 0);
-  CHECK(e.Value(s, 3, 500) == kFullScale);
+  CHECK(e.Value(s, 3, 500) == kLevelMax);
   CHECK(e.Value(s, 7, 500) == 0);
 }
 
@@ -294,7 +294,7 @@ static void test_faders_mode_values() {
   Settings s = mk(MODE_FADERS); Engine e; e.Reset(s);
   e.OnMessage(0xB0, 3, 127, 0);
   e.OnMessage(0x90, 60, 100, 0);
-  CHECK(e.Value(s, 2, 0) == kFullScale);
+  CHECK(e.Value(s, 2, 0) == kLevelMax);
   for (uint8_t i = 0; i < kOutputs; ++i) if (i != 2) CHECK(e.Value(s, i, 0) == 0);
 }
 
@@ -466,29 +466,29 @@ static void test_poly_aftertouch_one_channel() {
   // LinnStrument "One Channel" mode: everything on ch1, pressure as poly AT.
   Settings s = mk(MODE_MONO); Engine e; e.Reset(s);     // C = pressure
   e.OnMessage(0x90, 60, 90, 0); e.OnMessage(0xA0, 60, 64, 0);
-  CHECK(e.Value(s, 2, 500) == 64 * kFullScale / 127);
+  CHECK(e.Value(s, 2, 500) == 64 * kLevelMax / 127);
   e.OnMessage(0x90, 67, 90, 0);                          // new note, no AT yet
   CHECK(e.Value(s, 2, 500) == 0);
   e.OnMessage(0xA0, 67, 127, 0);
-  CHECK(e.Value(s, 2, 500) == kFullScale);
+  CHECK(e.Value(s, 2, 500) == kLevelMax);
   e.OnMessage(0xA0, 60, 20, 0);                          // the held, silent note
-  CHECK(e.Value(s, 2, 500) == kFullScale);
+  CHECK(e.Value(s, 2, 500) == kLevelMax);
   e.OnMessage(0x80, 67, 0, 0);                           // legato return to 60
-  CHECK(e.Value(s, 2, 500) == 20 * kFullScale / 127);
+  CHECK(e.Value(s, 2, 500) == 20 * kLevelMax / 127);
   // Poly 2+X: each voice reads its own note's pressure on the shared channel.
   Settings p = mk(MODE_POLY2X); Engine f; f.Reset(p);
   f.OnMessage(0x90, 60, 90, 0); f.OnMessage(0x90, 64, 90, 0);
   f.OnMessage(0xA0, 60, 30, 0); f.OnMessage(0xA0, 64, 100, 0);
-  CHECK(f.Value(p, 2, 500) == 30 * kFullScale / 127);
-  CHECK(f.Value(p, 6, 500) == 100 * kFullScale / 127);
+  CHECK(f.Value(p, 2, 500) == 30 * kLevelMax / 127);
+  CHECK(f.Value(p, 6, 500) == 100 * kLevelMax / 127);
 }
 
 static void test_channel_pressure_still_used_without_poly_at() {
   Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
   e.OnMessage(0x92, 60, 90, 0); e.OnMessage(0xD2, 50, 0, 0);
-  CHECK(e.Value(s, 2, 500) == 50 * kFullScale / 127);
+  CHECK(e.Value(s, 2, 500) == 50 * kLevelMax / 127);
   e.OnMessage(0xA1, 60, 99, 0);                          // other channel's note
-  CHECK(e.Value(s, 2, 500) == 50 * kFullScale / 127);
+  CHECK(e.Value(s, 2, 500) == 50 * kLevelMax / 127);
 }
 
 static void test_set_pitch_to_leaves_outputs() {
@@ -523,7 +523,22 @@ static void test_tune_correction_only_on_pitch_outputs() {
         !TunedFnUsesCorrection(FN_FADER) && !TunedFnUsesCorrection(FN_OFF));
 }
 
+static void test_level_outputs_cap_at_10v() {
+  // 1536 units = 1.2 V, so 10 V = 12800. Gates and expression stop at 10 V;
+  // pitch keeps the full 12 V range.
+  CHECK(kLevelMax == 12800);
+  CHECK(kLevelMax < kFullScale);
+  Settings s = mk(MODE_MONO); Engine e; e.Reset(s);
+  e.OnMessage(0x91, 60, 127, 0); e.OnMessage(0xD1, 127, 0, 0);
+  for (uint8_t o = 0; o < kOutputs; ++o) {
+    const uint8_t fn = s.layout[MODE_MONO][o].fn;
+    if (fn == FN_PITCH || fn == FN_NOTE || fn == FN_BEND) continue;
+    CHECK(e.Value(s, o, 0) <= kLevelMax);
+  }
+}
+
 int main() {
+  test_level_outputs_cap_at_10v();
   test_set_pitch_to_leaves_outputs();
   test_migrate_legacy_slide();
   test_bend_output();

@@ -17,10 +17,11 @@ namespace linn {
 // Output values are o_C pitch units: 128 a semitone, 1536 an octave. The
 // Xenomorpher's pitch path is natively 1.2 V/oct (its calibration points are
 // 1.2 V apart, CalRoutineMath.h), so 1536 units reach the jack as 1.2 V and
-// kFullScale (10 octaves) is 12 V, not 10 V. Gate, pulse, clock and the 7-bit
-// expression outputs (pressure, Y, velocity, faders) at kFullScale therefore
-// swing to about 12 V.
+// kFullScale (10 octaves) is 12 V, the pitch range. Gate, pulse, clock and the
+// 7-bit expression outputs (pressure, Y, velocity, faders) stop at kLevelMax,
+// 10 V, the usual Buchla control level.
 constexpr int32_t kFullScale = 15360;
+constexpr int32_t kLevelMax = kFullScale * 10 / 12;   // 12800 = 10 V
 constexpr uint8_t kMaxHeld = 16;
 constexpr uint8_t kMaxVoices = 4;
 constexpr uint8_t kOutputs = 8;
@@ -408,8 +409,8 @@ class Engine {
       case FN_PITCH: return w.valid ? Pitch(s, w, true) : 0;
       case FN_NOTE: return w.valid ? Pitch(s, w, false) : 0;
       case FN_BEND: return Bend(s, w);
-      case FN_GATE: return w.gate ? kFullScale : 0;
-      case FN_PULSE: return w.pulse ? kFullScale : 0;
+      case FN_GATE: return w.gate ? kLevelMax : 0;
+      case FN_PULSE: return w.pulse ? kLevelMax : 0;
       case FN_PRESSURE: return w.valid ? Scale7(t_.Pressure(w.ch, w.note)) : 0;
       case FN_Y: return w.valid ? Scale7(t_.Chan(w.ch).y) : 0;
       case FN_VELOCITY: return w.valid ? Scale7(w.vel) : 0;
@@ -429,7 +430,7 @@ class Engine {
     uint8_t ch = 0, note = 0, vel = 0, relvel = 0;
   };
 
-  static int32_t Scale7(uint8_t v) { return (int32_t)v * kFullScale / 127; }
+  static int32_t Scale7(uint8_t v) { return (int32_t)v * kLevelMax / 127; }
 
   int32_t Pitch(const Settings& s, const View& w, bool bend) const {
     int32_t p = ((int32_t)w.note - (int32_t)s.base_note) * 128;

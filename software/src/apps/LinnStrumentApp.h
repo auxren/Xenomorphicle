@@ -349,8 +349,8 @@ void AppLinnStrument::Controller() {
   const bool from_linn = clock_.mode == linn::CLOCK_FROM_LINN;
   int32_t v[linn::kOutputs];
   for (uint8_t ch = 0; ch < linn::kOutputs; ++ch) {
-    if (from_linn && ch == clock_.clock_out) v[ch] = from_linn_.Pulse(now) ? linn::kFullScale : 0;
-    else if (from_linn && ch == clock_.run_out) v[ch] = from_linn_.Run() ? linn::kFullScale : 0;
+    if (from_linn && ch == clock_.clock_out) v[ch] = from_linn_.Pulse(now) ? linn::kLevelMax : 0;
+    else if (from_linn && ch == clock_.run_out) v[ch] = from_linn_.Run() ? linn::kLevelMax : 0;
     else v[ch] = engine_.Value(settings_, ch, now);
   }
   WriteOutputs(f, v);
@@ -683,13 +683,13 @@ FLASHMEM void AppLinnStrument::DrawPlay() const {
     const int x0 = o < 4 ? 2 : 66;
     const int y = 13 + 10 * (o & 3);
     char lab[8];
-    int32_t v;
+    int32_t v, span = linn::kLevelMax;   // levels fill the bar at 10 V
     if (from_linn && o == clock_.clock_out) {
       snprintf(lab, sizeof lab, "CLK");
-      v = from_linn_.Pulse(now) ? linn::kFullScale : 0;
+      v = from_linn_.Pulse(now) ? linn::kLevelMax : 0;
     } else if (from_linn && o == clock_.run_out) {
       snprintf(lab, sizeof lab, "RUN");
-      v = from_linn_.Run() ? linn::kFullScale : 0;
+      v = from_linn_.Run() ? linn::kLevelMax : 0;
     } else {
       const linn::Assign a = settings_.layout[settings_.mode][o];
       const uint8_t fn = a.fn < linn::FN_COUNT ? a.fn : (uint8_t)linn::FN_OFF;
@@ -698,6 +698,7 @@ FLASHMEM void AppLinnStrument::DrawPlay() const {
       if (digit) snprintf(lab, sizeof lab, "%-3s%d", LinnAppNS::fn_codes[fn], a.arg + 1);
       else snprintf(lab, sizeof lab, "%s", LinnAppNS::fn_codes[fn]);
       v = engine_.Value(settings_, o, now);
+      if (linn::TunedFnUsesCorrection(fn)) span = linn::kFullScale;   // pitch: 12 V
     }
     char l[2] = {(char)('A' + o), 0};
     graphics.setPrintPos(x0, y);
@@ -705,8 +706,8 @@ FLASHMEM void AppLinnStrument::DrawPlay() const {
     graphics.setPrintPos(x0 + 8, y);
     graphics.print(lab);
     graphics.drawFrame(x0 + 34, y + 1, 26, 6);
-    v = LinnAppNS::clampi(v, 0, linn::kFullScale);
-    const int w = (int)((v * 24 + linn::kFullScale / 2) / linn::kFullScale);
+    v = LinnAppNS::clampi(v, 0, span);
+    const int w = (int)((v * 24 + span / 2) / span);
     if (w) graphics.drawRect(x0 + 35, y + 2, w, 4);
   }
   snprintf(b, sizeof b, "BEND %d", (int)settings_.bend_default);
