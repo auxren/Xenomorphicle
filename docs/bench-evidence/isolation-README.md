@@ -18,3 +18,12 @@ members: 227e, 267e, 257e, Studio H CSR. midi_tx in `b` is the TX ring high-wate
 | 227e out (iso227/) | 40 Xeno note frames, bus otherwise idle | 1 / 40 | 323 mV |
 
 The WPM was never on the bus (Oren; `b` wpm=absent). Remaining: 267e, 257e, Studio H CSR.
+| Studio H CSR out (isocsr/) | 160 Xeno note frames (40 + 120), bus otherwise idle | **0 / 160** | - |
+| Studio H CSR back in (isocsr/) | 40 Xeno note frames | 0 / 40 | - |
+
+Sparse totals: CSR in 4/160 (2.5| Studio H CSR out (isocsr/) | 160 Xeno note frames (40 + 120), bus otherwise idle | **0 / 160** | - |
+| Studio H CSR back in (isocsr/) | 40 Xeno note frames | 0 / 40 | - |
+
+Sparse totals: CSR in 4/160 (2.5 percent), CSR out 0/160. Suggestive of the CSR (one-sided
+Fisher p about 0.06), not yet conclusive; the CSR-in run right after its replug did not reproduce.
+The one ALF caught in isocsr/ is the q28 (A0) check during module power-up, not the 0x0F signature.
