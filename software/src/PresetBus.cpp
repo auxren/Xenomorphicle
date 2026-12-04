@@ -1998,6 +1998,15 @@ FLASHMEM void DebugDump() {
                 stats.bus_recovered);
   Serial.printf("pads now: scl/sda=%u/%u msr=%08lX (idle bus should read 1/1)\n",
                 pad_scl(), pad_sda(), (unsigned long)LPI2C1_MSR);
+  // The 2026-12-03 bench read 0/0 above on a working idle bus, so print every
+  // candidate source raw until one is proven: fast GPIO6 and slow GPIO1 PSR
+  // (bits 17 SDA / 16 SCL), the GPR26 routing word, and both pads' mux words
+  // (bit 4 = SION, which feeds the pad into PSR while LPI2C owns it).
+  Serial.printf("pads raw: gpio6_psr=%08lX gpio1_psr=%08lX gpr26=%08lX mux_sda=%08lX mux_scl=%08lX\n",
+                (unsigned long)GPIO6_PSR, (unsigned long)GPIO1_PSR,
+                (unsigned long)IOMUXC_GPR_GPR26,
+                (unsigned long)IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B1_01,
+                (unsigned long)IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B1_00);
   Serial.printf("etx: ok=%lu nack=%lu alf_to=%lu fef=%lu other=%lu bbf_at_entry=%lu max_us=%lu\n",
                 (unsigned long)etx_stats.ok, (unsigned long)etx_stats.nack,
                 (unsigned long)etx_stats.alf_to, (unsigned long)etx_stats.fef,
