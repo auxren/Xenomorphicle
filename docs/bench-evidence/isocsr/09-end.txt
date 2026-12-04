@@ -1,0 +1,32 @@
+=== selftest ===
+build: Dec  4 2026 11:39:56 git=2884ff17 image=866304 etext=0004D868
+uptime=3787s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796388178 s = 12:42:58 on day 20791 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 76840 bytes never touched (of ~79968 free; 0 = guard hit)
+loop rate ~146867 Hz
+core delta5ms=83 (expect ~83)
+heap free: 193816 bytes (RAM2)  holes=5 hole_free=55964 largest_run=193816
+audio i16 pool: 0 now / 4 max   cpu: 5.1% now / 8.5% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 388KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=84  stuck=0/198
+captain: poll_gap_max=73350us echoes=0 dumps=3
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 6 of 11 rows FAIL (xrun=35 missed=14247 loop_max=217123us; 'T' for detail)
+=== selftest done ===
+
+=== Qp
+INCAL#,version=1,mask=FF,stored=yes,scale=15360,octave_mv=1200
+INCAL,CH,1,C,gain_uv=-2759.3,offset_mv=10026.37,verify_mv=0.5,src=1,range=-1271..10026,apps=curve
+INCAL,CH,2,C,gain_uv=-2760.4,offset_mv=10038.41,verify_mv=0.4,src=2,range=-1265..10037,apps=curve
+INCAL,CH,3,C,gain_uv=-2759.0,offset_mv=10050.60,verify_mv=0.5,src=3,range=-1247..10050,apps=curve
+INCAL,CH,4,C,gain_uv=-2761.3,offset_mv=10050.58,verify_mv=0.5,src=4,range=-1256..10050,apps=curve
+INCAL,CH,5,C,gain_uv=-2757.7,offset_mv=10024.59,verify_mv=0.6,src=5,range=-1267..10024,apps=curve
+INCAL,CH,6,C,gain_uv=-2759.4,offset_mv=10038.65,verify_mv=0.4,src=6,range=-1260..10037,apps=curve
+INCAL,CH,7,C,gain_uv=-2757.1,offset_mv=10042.11,verify_mv=0.5,src=7,range=-1248..10042,apps=curve
+INCAL,CH,8,C,gain_uv=-2758.3,offset_mv=10026.83,verify_mv=0.6,src=8,range=-1267..10027,apps=curve
+

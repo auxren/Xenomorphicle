@@ -1,0 +1,6 @@
+before alf,ok (140, 5426)
+per-frame: ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok E4 ok ok ok ok ok
+after alf,ok (141, 5465)  delta alf 1
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=11758,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2611,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=11655,n=2304,trig=301,post=2003,post_exp=2002,tx_start=-1,overruns=0,late=0

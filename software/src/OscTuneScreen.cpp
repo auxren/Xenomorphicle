@@ -96,9 +96,13 @@ FLASHMEM void OscTuneScreen::Start() {
   confirm_clear_ = false;
   phys_ = (int8_t)OutPhys(label_);
   // The gate is the counter's own setting and outlives Select/Deselect (the
-  // console can leave it SLOW): the run uses FAST and puts the old one back.
+  // console can leave it SLOW): the run picks its own per point and EndRun
+  // puts the old one back, whichever it was.
   slow_gate_ = ScopeFreqSvc::GetGate() == ScopeFreqSvc::Gate::SLOW;
-  ScopeFreqSvc::SetGate(ScopeFreqSvc::Gate::FAST);
+  have_hz_ = false; last_hz_ = 0;
+  for (double &h : point_hz_) h = 0;
+  avg_.Reset();
+  ScopeFreqSvc::SetGate(ScopeFreqSvc::Gate::SLOW);   // lowest point first: HoldNext picks per point
   ScopeFreqSvc::Select(ScopeSources::SRC_IN_L);
   selected_ = true;
   have_last_ = false;
@@ -114,13 +118,19 @@ FLASHMEM void OscTuneScreen::HoldNext() {
   OC::DAC::Hold(phys_, code_);
   holding_ = true;
   restart_ = true;
+  avg_.Reset();
+  // SLOW while the oscillator may be low (or not yet heard), FAST above.
+  const ScopeFreqSvc::Gate g = OscTuneGlue::WantSlowGate(
+      have_hz_, OscTuneGlue::GateHz(point_hz_, OscTune::kPoints, point_, last_hz_))
+      ? ScopeFreqSvc::Gate::SLOW : ScopeFreqSvc::Gate::FAST;
+  if (ScopeFreqSvc::GetGate() != g) ScopeFreqSvc::SetGate(g);
 }
 
 FLASHMEM void OscTuneScreen::EndRun() {
   if (holding_) { OC::DAC::Release(phys_); holding_ = false; }
   if (selected_) {
     ScopeFreqSvc::Deselect();
-    if (slow_gate_) ScopeFreqSvc::SetGate(ScopeFreqSvc::Gate::SLOW);
+    ScopeFreqSvc::SetGate(slow_gate_ ? ScopeFreqSvc::Gate::SLOW : ScopeFreqSvc::Gate::FAST);
     slow_gate_ = false;
     selected_ = false;
   }
@@ -164,8 +174,18 @@ FLASHMEM void OscTuneScreen::Loop(uint32_t now_ms) {
 
   switch (pacer_.Step(now_ms, have, have ? r.seq : 0)) {
     case OscTuneGlue::Pacer::Take::WAIT: return;
-    case OscTuneGlue::Pacer::Take::READING: run_.OnReading(OscTuneGlue::ToReading(r)); break;
-    case OscTuneGlue::Pacer::Take::TIMEOUT: run_.OnReading(OscTune::Reading{false, 0.0}); break;
+    case OscTuneGlue::Pacer::Take::READING: {
+      const OscTuneGlue::Averager::Out o = avg_.Add(r);
+      if (o == OscTuneGlue::Averager::Out::MORE) return;
+      if (avg_.reading().ok) { have_hz_ = true; last_hz_ = avg_.reading().hz; point_hz_[point_] = last_hz_; }
+      pacer_.Delivered(now_ms);
+      run_.OnReading(avg_.reading());
+      break;
+    }
+    case OscTuneGlue::Pacer::Take::TIMEOUT:
+      avg_.Reset();
+      run_.OnReading(OscTune::Reading{false, 0.0});
+      break;
   }
 
   switch (run_.phase()) {

@@ -28,7 +28,11 @@ constexpr double kTolCents = 1.0;
 constexpr int kMaxPasses = 8;
 constexpr int kScanReads = 2;
 constexpr double kScanSpreadCents = 5.0;
-constexpr int kSettleMs = 150;
+// Per code change, before any counter result counts. The oscillator's tune
+// lag and the DAC's slew need to die away to well under the 2 cent spread the
+// glue then demands (OscTuneGlue kMaxSpreadCents); bench runs on a 258 showed
+// 150 ms was too short (owner request 2026-12-04).
+constexpr int kSettleMs = 400;
 
 enum class Scale : uint8_t { V1 = 1, V1_2 = 2 };
 enum class Phase : uint8_t { IDLE, SCAN, CONVERGE, DONE, FAILED };

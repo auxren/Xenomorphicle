@@ -1,0 +1,80 @@
+=== selftest ===
+build: Dec  4 2026 11:39:56 git=2884ff17 image=866304 etext=0004D868
+uptime=1278s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796385669 s = 12:01:09 on day 20791 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 76840 bytes never touched (of ~79968 free; 0 = guard hit)
+loop rate ~224452 Hz
+core delta5ms=85 (expect ~83)
+heap free: 193816 bytes (RAM2)  holes=4 hole_free=53500 largest_run=193816
+audio i16 pool: 0 now / 4 max   cpu: 4.9% now / 8.5% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 388KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=7  stuck=0/5
+captain: poll_gap_max=0us echoes=0 dumps=2
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 6 of 11 rows FAIL (xrun=28 missed=7935 loop_max=217123us; 'T' for detail)
+=== selftest done ===
+
+=== Qp
+INCAL#,version=1,mask=FF,stored=yes,scale=15360,octave_mv=1200
+INCAL,CH,1,C,gain_uv=-2759.3,offset_mv=10026.37,verify_mv=0.5,src=1,range=-1271..10026,apps=curve
+INCAL,CH,2,C,gain_uv=-2760.4,offset_mv=10038.41,verify_mv=0.4,src=2,range=-1265..10037,apps=curve
+INCAL,CH,3,C,gain_uv=-2759.0,offset_mv=10050.60,verify_mv=0.5,src=3,range=-1247..10050,apps=curve
+INCAL,CH,4,C,gain_uv=-2761.3,offset_mv=10050.58,verify_mv=0.5,src=4,range=-1256..10050,apps=curve
+INCAL,CH,5,C,gain_uv=-2757.7,offset_mv=10024.59,verify_mv=0.6,src=5,range=-1267..10024,apps=curve
+INCAL,CH,6,C,gain_uv=-2759.4,offset_mv=10038.65,verify_mv=0.4,src=6,range=-1260..10037,apps=curve
+INCAL,CH,7,C,gain_uv=-2757.1,offset_mv=10042.11,verify_mv=0.5,src=7,range=-1248..10042,apps=curve
+INCAL,CH,8,C,gain_uv=-2758.3,offset_mv=10026.83,verify_mv=0.6,src=8,range=-1267..10027,apps=curve
+
+=== b
+--- PresetBus ---
+fwcard: armed=0 serving=0 used=0 size=65536 ptr_bytes=2
+boot timeline ms: setup entered 335, after Wire.begin 335, after early card 336, after Serial.begin 2387
+fwcard timing: Init at +335 ms, serving from +0 ms, first module read at +0 ms
+loop rate ~206390 Hz
+core_ticks=21345385 delta5ms=83 display_en=1 app_isr=1 app_loop=1
+enabled=1 remote=1 module_addr=3C verbose=0
+wpm=absent owner_0x50=none dialect=v1/long (long=3 short=0) probes=256
+bcast: tx=0 drop=0 queued=0
+isr=1858 starts=192 stops=192 bytes=1666 ring_ovf=0 rsf_glitches=0
+diag: core middle hook +298 ms, late hook +324 ms
+diag: first slave isr at +8000 ms; addresses seen (sasr@ms):
+hw: ring=11/256 midi_rx=0/32 midi_tx=7/128 | stuck=5 recovered=0
+pads now: scl/sda=1/1 (3300/3300 mV, adc code 1023/1023, 10-bit) msr=00000701 tmo=0 (idle bus should read 1/1, about 3300 mV)
+pads raw: gpio6_psr=341C3000 gpio1_psr=341C3000 gpr26=FFFFFFFF mux_sda=00000013 mux_scl=00000013
+etx: ok=184 nack=251 alf_to=5 fef=6 other=0 bbf_at_entry=0 max_us=1269
+alf: alf=5 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=103 pending=0
+collide: alf_clean=0 alf_limbo=5 backoff_len=0
+slave now: ssr=00005004 scfgr1=00000102 sier=00000302 nvic=1
+stuckev: t=370706 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@370606 [08 00 22 0F] lastrx@370607 isr=95
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=372585 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@372485 [08 00 22 0F] lastrx@372485 isr=809
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=374628 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@374528 [08 00 22 0F] lastrx@374528 isr=1213
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=376855 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@376755 [08 00 22 0F] lastrx@376755 isr=1587
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=378368 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@378268 [08 00 22 0F] lastrx@378268 isr=1601
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+midi tx ring: merged=229 promoted=0 dropped=0
+frames=187 dropped=5 query_tx=0 query_retry=0
+midi: rx=0 rx_ovf=0 tx=179 tx_drop=0 tx_merged=229
+cal replies: drops=0
+engine: last_slot=29 was_save=1 busy=0
+master: state=IDLE error=NONE mod=00 card_lo=00 restore=0 bytes=0 acked=0
+capture: verdict=EMPTY contig=0 extent=0 wire=0 data=0 bursts=0 rewrites=0 beyond=0 first_hole=0000
+query: state=DONE error=NONE mod=28 stray=0 ver="."
+decoded commands (8 total, newest first):
+  QRY_REPLY  arg=1 mod=28 card=FF off=0000
+  QRY_REPLY  arg=1 mod=5C card=FF off=0000
+  QRY_REPLY  arg=1 mod=5E card=FF off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+

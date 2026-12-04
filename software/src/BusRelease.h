@@ -137,5 +137,15 @@ inline uint32_t Backoff(uint32_t &state) {
 
 inline uint32_t AlfPauseMs(uint32_t &seed) { return kAlfPauseMs + Backoff(seed); }
 
+// Stale LPI2C master FIFO-error flag (MSR bit 12, write-1-to-clear).
+// Diagnostic only (no behaviour change): etx() counts how often a stale FEF is
+// found between calls (fef_stale). Wire's wait_idle() already clears 0x7F00
+// before endTransmission()'s loop, so the flag could not have caused a return
+// of 5 on its own. Only FEF is cleared here: ALF/NDF/PLTF are left alone
+// because etx() classifies the result from them after the call and the
+// diagnostics (`b`) show them. BBF/MBF are read-only status.
+static constexpr uint32_t kMsrFef = 1u << 12;
+inline uint32_t StaleMsrClearMask(uint32_t msr) { return msr & kMsrFef; }
+
 }  // namespace BusRelease
 #endif  // BUS_RELEASE_H_

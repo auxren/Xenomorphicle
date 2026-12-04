@@ -27,7 +27,9 @@
 #pragma once
 
 #include "PresetEngine.h"
+#include "../TuneCorrection.h"
 #include "RtStats.h"
+#include "BusThruDefaults.h"
 
 static constexpr int MIDI_SETUP_COUNT = 4;
 static constexpr int MIDI_PARAMETER_COUNT = 40;
@@ -425,6 +427,7 @@ public:
         frame.MIDIState.ProcessOutputs(frame);
 
         // set CV outputs from MIDI mappings
+        uint32_t pitch_bits = 0;
         for (int ch = 0; ch < DAC_CHANNEL_COUNT; ch++)
         {
             // Handle clock timing
@@ -441,7 +444,14 @@ public:
             // --corrected). ViewOut returns raw output for non-pitch maps
             // and is a plain multiply, safe at 16.67kHz.
             Out(ch, map.ViewOut());
+            if (map.IsPitch()) pitch_bits |= 1u << ch;
         }
+        // Only note-pitch outputs keep the Tune correction; gates, triggers,
+        // clocks, velocity, aftertouch, bend and CC outputs opt out. Derived
+        // from the live map every tick (before IO::Write), so SysEx, the UI,
+        // learn, setup switches, restore and Resume all follow with no hook.
+        mutable_io_settings().set_tune_optout(
+            OC::TuneOptoutFromPitchBits(pitch_bits, DAC_CHANNEL_COUNT));
     }
 
     void View() const;
@@ -858,15 +868,15 @@ public:
     struct DeviceProfile {
         uint16_t vid = 0, pid = 0;
         uint8_t setup = 0;
-        // Suppress (not enable) so a profile stored before this existed
-        // reads 0 and keeps the old always-on behavior.
-        uint8_t no_bus_thru = 0;
+        // Suppress (not enable). A profile stored without the choice bit
+        // (BusThru::ProfileNoBusThru) reads suppressed; new ones start so.
+        uint8_t no_bus_thru = BusThru::kDefaultNoBusThru;
         char name[9] = "";   // 8 chars from the USB product string
     };
     DeviceProfile profiles[kDeviceProfiles];
     // live per-port copy of the profile's bus-thru choice; a device with no
-    // profile plays to the bus, as it always did
-    uint8_t port_no_bus_thru[2] = {0, 0};
+    // profile does NOT play to the bus (default off)
+    uint8_t port_no_bus_thru[2] = {BusThru::kDefaultNoBusThru, BusThru::kDefaultNoBusThru};
     // stable copy of each port's product string, taken once when the device
     // settles - the draw path must never touch the live USB buffer
     char port_name_[2][9] = {{0}, {0}};
@@ -899,7 +909,8 @@ public:
                 profiles[i].vid = (data >> 32) & 0xFFFF;
                 profiles[i].pid = (data >> 16) & 0xFFFF;
                 profiles[i].setup = constrain((int)(data & 0xFF), 0, kNumSetups - 1);
-                profiles[i].no_bus_thru = (data >> 8) & 1;
+                // no choice bit = saved before bus thru defaulted off
+                profiles[i].no_bus_thru = BusThru::ProfileNoBusThru(data);
                 if (PhzConfig::getValue(DEVICE_PROFILE_KEY + 16 + i, data)) {
                     memcpy(profiles[i].name, &data, 8);
                     profiles[i].name[8] = 0;
@@ -938,7 +949,10 @@ public:
                 if (!profiles[i].vid) slot = i;
         if (slot < 0) return -1;   // table full: worded as 'full' in the UI
         // re-binding a known device keeps its bus-thru choice
-        const uint8_t keep_bus = profiles[slot].no_bus_thru;
+        // (a new profile takes the port's live choice, so Bus switched on
+        // for an unbound device survives binding it)
+        const uint8_t keep_bus = profiles[slot].vid ? profiles[slot].no_bus_thru
+                                                    : port_no_bus_thru[port];
         profiles[slot] = { vid, pid, uint8_t(setup % kNumSetups), keep_bus, "" };
         const uint8_t *pn = usbHostMIDI[port].product();
         for (int c = 0; pn && pn[c] && c < 8; ++c)
@@ -985,7 +999,7 @@ public:
             seen_vid[port] = vid;
             seen_pid[port] = pid;
             if (!vid) {                            // departure
-                port_no_bus_thru[port] = 0;        // next device starts on
+                port_no_bus_thru[port] = BusThru::kDefaultNoBusThru;   // next device starts off
                 port_name_[port][0] = 0;
                 continue;
             }
@@ -1002,7 +1016,7 @@ public:
             const int i = FindProfile(vid, pid);
             // bus-thru follows the DEVICE: applied even when the setup
             // switch below is held back by unsaved edits
-            port_no_bus_thru[port] = (i >= 0) ? profiles[i].no_bus_thru : 0;
+            port_no_bus_thru[port] = (i >= 0) ? profiles[i].no_bus_thru : BusThru::kDefaultNoBusThru;
             if (i < 0) {
                 // recognition feedback only, no action implied
                 if (!quiet)
@@ -1092,7 +1106,7 @@ public:
     // forward an incoming message to the other interfaces (source excluded),
     // honoring the same thru mask Quadrants uses -- the bus included, so a
     // keyboard on the USB host jack can play bus-MIDI modules (259e etc.)
-    void midi_thru(const HS::MIDIMessage &msg, uint8_t exclude);  // out-of-class (FLASHMEM + LTO)
+    void midi_thru(const HS::MIDIMessage &msg, uint8_t exclude, uint8_t own = 0);  // out-of-class (FLASHMEM + LTO)
 
     // runs in the main loop (not the ISR): drains deferred work
 public:
@@ -1414,10 +1428,8 @@ public:
                     value);
                 break;
               case 1:
+                // Read-only since "on everywhere": the table decides.
                 if (value > 1) return SYXERR_VALUE;
-                io.apply_value(
-                    OC::IOSettings::channel_setting(OC::IO_SETTING_A_TUNING, idx),
-                    value);
                 break;
             }
             return 0;
@@ -1898,14 +1910,18 @@ private:
         const HS::MIDIMessage msg = {channel, message, data1, data2};
         HS::frame.MIDIState.ProcessMIDIMsg(msg);
         uint8_t exclude = srcmask;
+        uint8_t own = 0;   // destinations this source's own setting decides
 #if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
-        // per-device bus thru (Host detail "Bus" row): keep a chatty
-        // controller off the 200e bus without muting it everywhere else
-        if ((srcmask == mMaskUSBHost && port_no_bus_thru[0]) ||
-            (srcmask == mMaskUSBHost2 && port_no_bus_thru[1]))
-            exclude |= mMaskBus;
+        // per-device bus thru (Host detail "Bus" row) is authoritative for that
+        // device's bus traffic: ON sends even with the global thru default OFF,
+        // OFF never sends. It keeps a chatty controller off the 200e bus
+        // without muting it everywhere else.
+        if (srcmask == mMaskUSBHost || srcmask == mMaskUSBHost2) {
+            own = mMaskBus;
+            if (port_no_bus_thru[srcmask == mMaskUSBHost ? 0 : 1]) exclude |= mMaskBus;
+        }
 #endif
-        midi_thru(msg, exclude);
+        midi_thru(msg, exclude, own);
         return true;
     }
 
@@ -2235,8 +2251,8 @@ FLASHMEM void AppCaptainMIDI::SendDump(uint8_t s) {
     SendSyxFrame(SYX_DUMP_END, endpkt, 3);
 }
 
-FLASHMEM void AppCaptainMIDI::midi_thru(const HS::MIDIMessage &msg, uint8_t exclude) {
-    exclude |= HS::midi_thru_disable;
+FLASHMEM void AppCaptainMIDI::midi_thru(const HS::MIDIMessage &msg, uint8_t exclude, uint8_t own) {
+    exclude = BusThru::ThruExclude(exclude, HS::midi_thru_disable, own);
     if (~exclude & mMaskUSBDev)
         usbMIDI.send(msg.message, msg.data1, msg.data2, msg.channel, 0);
 #ifdef ARDUINO_TEENSY41
@@ -2287,7 +2303,7 @@ FLASHMEM void AppCaptainMIDI::PersistProfiles() {
         if (profiles[i].vid)
             v = kProfileMagic | (uint64_t(profiles[i].vid) << 32) |
                 (uint64_t(profiles[i].pid) << 16) | profiles[i].setup |
-                (profiles[i].no_bus_thru ? (uint64_t(1) << 8) : 0);
+                BusThru::ProfileBusBits(profiles[i].no_bus_thru);
         PhzConfig::setValue(DEVICE_PROFILE_KEY + i, v);
         uint64_t nm = 0;
         memcpy(&nm, profiles[i].name, 8);

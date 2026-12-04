@@ -1,0 +1,55 @@
+>>> b
+--- PresetBus ---
+fwcard: armed=0 serving=0 used=0 size=65536 ptr_bytes=2
+boot timeline ms: setup entered 335, after Wire.begin 335, after early card 336, after Serial.begin 2387
+fwcard timing: Init at +335 ms, serving from +0 ms, first module read at +0 ms
+loop rate ~163908 Hz
+core_ticks=36308575 delta5ms=84 display_en=1 app_isr=1 app_loop=1
+enabled=1 remote=1 module_addr=3C verbose=0
+wpm=absent owner_0x50=none dialect=v1/long (long=10 short=0) probes=428
+bcast: tx=0 drop=0 queued=0
+isr=39432 starts=3994 stops=3997 bytes=35433 ring_ovf=0 rsf_glitches=0
+diag: core middle hook +298 ms, late hook +324 ms
+diag: first slave isr at +8000 ms; addresses seen (sasr@ms):
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=100 recovered=0
+pads now: scl/sda=1/1 (3300/3300 mV, adc code 1023/1023, 10-bit) msr=00000001 tmo=0 (idle bus should read 1/1, about 3300 mV)
+pads raw: gpio6_psr=341C3000 gpio1_psr=341C3000 gpr26=FFFFFFFF mux_sda=00000013 mux_scl=00000013
+etx: ok=3892 nack=420 alf_to=91 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=91 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+collide: alf_clean=0 alf_limbo=91 backoff_len=4
+slave now: ssr=00005004 scfgr1=00000102 sier=00000302 nvic=1
+stuckev: t=2167653 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2167553 [08 00 22 0F] lastrx@2167553 isr=36732
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=2169233 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2169133 [08 00 22 0F] lastrx@2169133 isr=36956
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=2170797 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2170697 [08 00 22 0F] lastrx@2170697 isr=37143
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=2172441 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2172341 [08 00 22 0F] lastrx@2172341 isr=37481
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=2176491 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2176391 [08 00 22 0F] lastrx@2176391 isr=38945
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=2178497 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2178397 [08 00 22 0F] lastrx@2178397 isr=39209
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=2180473 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2180373 [08 00 22 0F] lastrx@2180373 isr=39413
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+stuckev: t=2181983 held_ms=50 msr=02000801 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2181883 [08 00 22 0F] lastrx@2181884 isr=39431
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=103 pulses=2 limbo=1 stop_ok=1
+midi tx ring: merged=8002 promoted=0 dropped=0
+frames=3902 dropped=92 query_tx=0 query_retry=0
+midi: rx=0 rx_ovf=0 tx=3882 tx_drop=0 tx_merged=8002
+cal replies: drops=0
+engine: last_slot=29 was_save=1 busy=0
+master: state=IDLE error=NONE mod=00 card_lo=00 restore=0 bytes=0 acked=0
+capture: verdict=EMPTY contig=0 extent=0 wire=0 data=0 bursts=0 rewrites=0 beyond=0 first_hole=0000
+query: state=DONE error=NONE mod=28 stray=0 ver="."
+decoded commands (102 total, newest first):
+  DROPPED    arg=7 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=7 mod=00 card=00 off=0000
+  DROPPED    arg=6 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=6 mod=00 card=00 off=0000
+  DROPPED    arg=7 mod=00 card=00 off=0000
+  DROPPED    arg=7 mod=00 card=00 off=0000

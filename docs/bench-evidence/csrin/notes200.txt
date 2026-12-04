@@ -1,0 +1,6 @@
+before alf,ok (143, 5725)
+per-frame: ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok E4 ok ok ok ok ok ok ok ok ok ok ok ok ok E4 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok E4 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok E4 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok E4 ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok E4 ok E4 ok ok ok ok ok ok ok ok ok ok ok
+after alf,ok (150, 5918)  delta alf 7
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=293642,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2545,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=293538,n=2304,trig=300,post=2004,post_exp=2002,tx_start=-1,overruns=0,late=0

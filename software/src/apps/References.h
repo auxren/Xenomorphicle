@@ -182,6 +182,7 @@ public:
   void autotuner_reset() {
     AUTOTUNE_PRINTLN("channel %d : autotuner_reset", (int)dac_channel_);
     autotuner_ = false;
+    autotune_scratch_.Reset();
     autotuner_step_ = OC::DAC_VOLT_0_ARM;
     auto_DAC_offset_error_ = 0;
     auto_frequency_ = 0.f;
@@ -215,7 +216,9 @@ public:
 
   void autotuner_copy_defaults() {
     AUTOTUNE_PRINTLN("channel %d : reset to core/default calibration data ...", (int)dac_channel_);
-    autotune_calibration_data_->CopyFrom(calibration_data_);
+    // Work on a private copy: the hardware table (which corrects this output
+    // in every app) is replaced only when a run completes (see auto_frequency).
+    autotune_scratch_.CopyFrom(calibration_data_);
   }
 
   void use_auto_calibration() {
@@ -406,10 +409,10 @@ public:
           //OC::DAC::update_auto_channel_calibration_data(dac_channel_, octaves_cnt_, new_auto_calibration_point);
 
           AUTOTUNE_PRINTLN("channel %d : set_calibration_point(%d, %d)", (int)dac_channel_, octaves_cnt_, (int)new_auto_calibration_point);
-          autotune_calibration_data_->set_calibration_point(octaves_cnt_, new_auto_calibration_point);
+          autotune_scratch_.set_calibration_point(octaves_cnt_, new_auto_calibration_point);
           if (octaves_cnt_ == OCTAVES) {
             AUTOTUNE_PRINTLN("channel %d : autotune calibration data valid=true", (int)dac_channel_);
-            autotune_calibration_data_->valid = true;
+            autotune_scratch_.valid = true;
           }
 
           ticks_since_last_freq_ = 0x0;
@@ -418,7 +421,12 @@ public:
       }
       // then stop ... 
       if (octaves_cnt_ > OCTAVES) { 
-        autotune_completed_ = true;
+        // Commit only a run that finished clean; an aborted or failed run
+        // leaves the existing table (and its validity) untouched.
+        if (!auto_error_ && autotune_scratch_.valid) {
+          autotune_completed_ = true;
+          *autotune_calibration_data_ = autotune_scratch_;
+        }
         // and point to auto data ...
         use_auto_calibration();
         autotuner_step_++;
@@ -524,6 +532,7 @@ private:
   size_t dac_channel_;
   const uint16_t *calibration_data_;
   OC::DAC::AutotuneChannelCalibrationData *autotune_calibration_data_;
+  OC::DAC::AutotuneChannelCalibrationData autotune_scratch_;
 
   uint32_t rate_phase_;
   int mod_offset_;
@@ -675,14 +684,18 @@ void AppReferences::Init() {
 void AppReferences::Process(OC::IOFrame *ioframe) {
     
   bool autotuner_active = false;
+  uint32_t optout = 0;
   for (auto &channel : channels_) {
     channel.Update(ioframe);
     if (channel.autotuner_active()) {
+      optout |= 1u << channel.get_channel();   // measure the uncorrected output
       channel.measure_frequency_and_calc_error(ioframe);
       autotuner.Tick();
       autotuner_active = true;
     }
   }
+
+  mutable_io_settings().set_tune_optout(optout);
 
   if (!autotuner_active && FreqMeasure.available()) {
     // average several readings together

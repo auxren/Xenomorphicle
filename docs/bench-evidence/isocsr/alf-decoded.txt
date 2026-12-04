@@ -1,0 +1,7 @@
+== block 1: cause=ALF rate=1000000 Hz trig=3092 n=4096 bits=10 ==
+our frame: A0
+note: our frame not found on the wire: no START with address byte 0xA0 (or an AND-compatible one) between tx_start (-17.0 us) and tx_end (-1.0 us)
+      +0.0 us  TRIGGER (ALF)
+      +0.0 us  at trigger: no frame in progress (bus idle or unknown)
+-- summary --
+ALF bit index: no wire/frame mismatch found

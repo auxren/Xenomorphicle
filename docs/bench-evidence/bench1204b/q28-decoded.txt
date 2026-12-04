@@ -1,0 +1,21 @@
+== block 1: cause=OWNTX rate=1000000 Hz trig=3086 n=4096 bits=10 ==
+our frame: A0
+      +0.0 us  TRIGGER (OWNTX)
+      +0.0 us  at trigger: no frame in progress (bus idle or unknown)
+      +7.0 us  START (ours)
+      +7.0 us  SDA low 3.0 us  START hold: master (START); median 155 mV; nearest 'xeno SDA low (our data)' (-11 mV)
+     +10.0 us  SDA low 3.0 us  byte 0 bit 0: other driver; median 171 mV; nearest 'xeno SDA low (our data)' (+5 mV)
+     +23.0 us  SDA low 7.0 us  byte 0 bit 1: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+     +30.0 us  SDA low 3.0 us  byte 0 bit 2: other driver; median 161 mV; nearest 'xeno SDA low (our data)' (-5 mV)
+     +43.0 us  SDA low 8.0 us  byte 0 bit 3: master data; median 161 mV; nearest 'xeno SDA low (our data)' (-5 mV)
+     +51.0 us  SDA low 10.0 us  byte 0 bit 4: master data; median 169 mV; nearest 'xeno SDA low (our data)' (+3 mV)
+     +61.0 us  SDA low 10.0 us  byte 0 bit 5: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+     +71.0 us  SDA low 10.0 us  byte 0 bit 6: master data; median 166 mV; nearest 'xeno SDA low (our data)' (+0 mV)
+     +81.0 us  SDA low 10.0 us  byte 0 bit 7: master data; median 161 mV; nearest 'xeno SDA low (our data)' (-5 mV)
+     +91.0 us  SCL stretch: low 12.0 us (7.0 us over 5); median 273 mV; nearest 'xeno SCL low' (+8 mV)
+     +91.0 us  SDA low 3.0 us  byte 0 bit 8 (ACK slot): receiver ACK; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    +103.0 us  byte 0 = 0xA0 NACK   (addr 0x50 W)
+    +110.0 us  SDA low 7.0 us  byte 1 bit 0: master (STOP set-up); median 171 mV; nearest 'xeno SDA low (our data)' (+5 mV)
+    +117.0 us  STOP
+-- summary --
+ALF bit index: no wire/frame mismatch found

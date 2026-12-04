@@ -1,0 +1,37 @@
+== 12:15:54
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=76 recovered=0
+etx: ok=2790 nack=386 alf_to=67 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=67 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+BUSCAP,STATUS,armed=ALF,phase=run,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=1,slots=1
+== 12:16:24
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=76 recovered=0
+etx: ok=2790 nack=392 alf_to=67 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=67 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+BUSCAP,STATUS,armed=ALF,phase=run,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=1,slots=1
+== 12:16:55
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=76 recovered=0
+etx: ok=2790 nack=398 alf_to=67 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=67 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+BUSCAP,STATUS,armed=ALF,phase=run,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=1,slots=1
+== 12:17:25
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=76 recovered=0
+etx: ok=2790 nack=404 alf_to=67 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=67 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+BUSCAP,STATUS,armed=ALF,phase=run,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=1,slots=1
+== 12:17:56
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=77 recovered=0
+etx: ok=2852 nack=411 alf_to=68 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=68 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=5950,n=4096,trig=3093,post=1003,post_exp=1002,tx_start=2568,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=5847,n=2304,trig=300,post=2004,post_exp=2002,tx_start=-1,overruns=0,late=0
+== 12:18:27
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-oren-Documents-GitHub-Xenomorphicle/ed40fc07-a064-40f7-9675-a5a37b511368/scratchpad/xc.py", line 8, in <module>
+    while time.time()-t < wait: out += p.read(65536)
+                                       ~~~~~~^^^^^^^
+  File "/Users/oren/Library/Python/3.14/lib/python/site-packages/serial/serialposix.py", line 595, in read
+    raise SerialException(
+        'device reports readiness to read but returned no data '
+        '(device disconnected or multiple access on port?)')
+serial.serialutil.SerialException: device reports readiness to read but returned no data (device disconnected or multiple access on port?)

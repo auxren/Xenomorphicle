@@ -94,6 +94,12 @@ private:
   bool host_up_[2] = {false, false};
   bool dev_up_ = false;
   bool discard_stale_ = false;
+  // True from boot and after every Suspend until the Resume that follows. A
+  // RESUME that arrives while the app is already running is the config handback
+  // (AppBase::DispatchConfigHandback, sent to an open app after a preset save,
+  // a clock-routing write ...): this app keeps no file in the shared map, so it
+  // has nothing to take back and must not drop its held notes.
+  bool suspended_ = true;
 
   // Set from the UI/event thread, acted on in Controller().
   volatile bool silence_ = true;      // AllNotesOff + outputs low next tick
@@ -167,18 +173,19 @@ FLASHMEM void AppLinnStrument::ForceScaling() {
   for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch)
     io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_SCALING, ch),
                    OC::VOLTAGE_SCALING_1V_PER_OCT);
-  // An output uses its oscillator Tune table only when it is tuned and carries
-  // Pitch, Note or Bend in the current mode (and the clock bridge has not taken
-  // it); else the Cal Routine table. The layout is in panel order, the setting
-  // and the table by physical DAC channel (IO::Write, DAC::PitchToScaledDAC).
+  // A tuned output is corrected in every app ("on everywhere"). Linn opts out
+  // the outputs that do not carry Pitch, Note or Bend in the current mode (and
+  // the ones the clock bridge has taken): they keep the Cal Routine table. The
+  // layout is in panel order, the mask by physical DAC channel (IO::Write).
   // Re-run on every change of mode, layout or clock outputs.
+  uint32_t optout = 0;
   for (uint8_t o = 0; o < linn::kOutputs; ++o) {
     const int phys = CalRoutinePorts::PanelOutPhys(o);
     const bool tuned = OC::global_settings.autotune_calibration_data.channels[phys].is_valid();
     const bool use = !Overridden(o) && linn::UsesTuneCorrection(settings_, o, tuned);
-    io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_TUNING, phys),
-                   use ? 1 : 0);   // 1 = "Auto", 0 = "Dflt"
+    if (!use) optout |= 1u << phys;
   }
+  io.set_tune_optout(optout);
 }
 
 // Full reset: mode change, a restore, Init. Forgets received bend ranges.
@@ -226,6 +233,8 @@ FLASHMEM void AppLinnStrument::Start() {
 }
 
 FLASHMEM void AppLinnStrument::Resume() {
+  if (!suspended_) return;   // handback while running: keep notes and engine
+  suspended_ = false;
   ForceScaling();
   // Stale messages from before the suspend must not replay. Producer is Loop()
   // (this thread), so masking is enough against the ISR consumer. What is
@@ -251,6 +260,7 @@ FLASHMEM void AppLinnStrument::Suspend() {
   // A run in progress is abandoned: its output and the counter go back.
   if (tune_.active()) { tune_.Close(); ForceScaling(); }
   tune_running_ = tune_busy_ = false;
+  suspended_ = true;
   __disable_irq();
   engine_.ReleaseVoices();
   from_linn_.Reset();
@@ -576,6 +586,7 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
   c.linn_div = ldiv;
 
   settings_ = s;
+  suspended_ = true;   // new settings: the next Resume must apply them in full
   clock_ = c;   // the ISR picks up a changed tr_div / linn_div itself
   RequestReset();
   // Restore runs io_settings_.Restore() after Init(), which would otherwise

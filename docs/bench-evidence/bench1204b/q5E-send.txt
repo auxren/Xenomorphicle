@@ -1,0 +1,7 @@
+>>> ~o
+BUSCAP,ARMED,OWNTX,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,dma_ch=3
+>>> q5E
+query: type 2 hex digits for the module address to identify
+query: asking module 5E who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 5E answered (hex: FF)

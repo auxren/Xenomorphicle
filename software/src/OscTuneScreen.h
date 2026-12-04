@@ -46,6 +46,10 @@ class OscTuneScreen {
 
   OscTune::Run run_;
   OscTuneGlue::Pacer pacer_;
+  OscTuneGlue::Averager avg_;
+  double last_hz_ = 0;          // the last averaged good reading, for the gate choice
+  bool have_hz_ = false;
+  double point_hz_[OscTune::kPoints] = {};  // each point's last good frequency, 0 = unknown
   ScopeFreq::Result last_;
   View view_ = View::CLOSED;
   OscTune::Scale scale_ = OscTune::Scale::V1_2;

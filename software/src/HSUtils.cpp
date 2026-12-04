@@ -5,6 +5,7 @@
 #include "tideslite.h"
 #include "OC_gpio.h"
 #include "HSUtils.h"
+#include "BusThruDefaults.h"
 #include "HSIOFrame.h"
 #include "enigma/TuringMachine.h"
 #include "vector_osc/HSVectorOscillator.h"
@@ -62,7 +63,9 @@ namespace HS {
   uint8_t midi_clktx_disable = 0;
   uint8_t midi_msgrx_disable = 0; // Note, CC, etc.
   uint8_t midi_msgtx_disable = 0;
-  uint8_t midi_thru_disable = 0;
+  static_assert(BusThru::kBusMask == mMaskBus, "BusThruDefaults.h out of sync");
+  static_assert(BusThru::kChoiceBit == mMaskReserved2, "BusThruDefaults.h out of sync");
+  uint8_t midi_thru_disable = BusThru::kDefaultThruDisable; // bus thru OFF by default
 
   // default -1..3 domain: 0 preserves the historical hardcoded behavior
   // (TR1 always drove sync, unconditionally) as the out-of-box default.

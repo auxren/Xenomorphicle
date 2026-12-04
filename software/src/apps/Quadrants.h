@@ -22,6 +22,7 @@
 #pragma once
 
 #include "PresetEngine.h"
+#include "BusThruDefaults.h"
 
 // per bank file
 static constexpr int QUAD_PRESET_COUNT = 32;
@@ -222,6 +223,8 @@ public:
               midi_msgrx_disable,
               midi_msgtx_disable
           );
+          // saves from before bus thru defaulted off lack the choice bit
+          midi_thru_disable = BusThru::MigrateThruDisable(midi_thru_disable);
         }
         if (midi_thru_disable & mMaskSerial) MIDI1.turnThruOff();
         else MIDI1.turnThruOn();

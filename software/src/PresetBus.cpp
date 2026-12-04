@@ -25,6 +25,8 @@
 #include "apps/CalRunActive.h"
 #include "CalReplyRing.h"
 #include "BusRelease.h"
+#include "BusCapCore.h"
+#include "BusCapture.h"
 
 extern volatile uint32_t loop_counter;  // Main.cpp (global scope)
 
@@ -57,7 +59,7 @@ static uint32_t last_rx_ms = 0;
 // (QueueMidiTx, which runs in ISR context, only enqueues), so plain counters
 // are safe. etx() returns exactly what Wire.endTransmission() returned.
 struct EtxStats {
-  uint32_t ok, nack, alf_to, fef, other;   // codes 0 ok, 2 NACK, 4 arbitration lost / timeout / pin-low, 5 FIFO error
+  uint32_t ok, nack, alf_to, fef, other, fef_stale;   // codes 0 ok, 2 NACK, 4 arbitration lost / timeout / pin-low, 5 FIFO error
   uint32_t bbf_at_entry;                   // BBF set just before the call (wait_idle/force_clock path)
   uint32_t max_us;                         // longest endTransmission
   uint32_t last_tx_ms;                     // last call (any address)
@@ -87,12 +89,28 @@ static uint32_t backoff_seed = 0;
 static volatile bool alf_limbo = false;  // ISR clears it on any STOP
 static uint32_t alf_clean = 0, alf_limbo_n = 0;
 
-static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
+// addr7: the address given to Wire.beginTransmission() (0 = general call),
+// only so that the bus capture can record the frame; it changes nothing sent.
+// The BusCap calls are a byte compare each unless a capture is armed
+// (BusCapture.h), and compile to nothing outside the console build.
+static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0, uint8_t addr7 = 0) {
   EtxStats &e = etx_stats;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;
+  // Diagnostic only, no behaviour change: Wire's wait_idle() already clears
+  // FEF (MSR 0x7F00) before its loop, so a stale flag cannot make
+  // endTransmission() return 5. fef_stale counts how often one was found here.
+  const uint32_t stale = BusRelease::StaleMsrClearMask(LPI2C1_MSR);
+  if (stale) { LPI2C1_MSR = stale; e.fef_stale++; }
+  // tx_start is stamped here, before Wire.endTransmission()'s own idle wait
+  // (up to 16 ms); tx_end right after it returns. The decoder finds our START
+  // between the two by its address byte. The bus path is identical when armed.
+  BusCap::TxStart(addr7, f, n);
+  BusCap::Trigger(BusCap::kCauseOwnTx);
   const uint32_t t0 = micros();
   const uint8_t r = Wire.endTransmission();
   const uint32_t dt = micros() - t0;
+  BusCap::TxEnd();
+  BusCap::Poll();
   if (r == 0 || r == 2) last_stop_us = micros() | 1;  // Wire ended with our STOP
   if (dt > e.max_us) e.max_us = dt;
   switch (r) {
@@ -102,6 +120,7 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
       e.alf_to++;
       const uint32_t msr = LPI2C1_MSR;
       if (msr & LPI2C_MSR_ALF) {
+        BusCap::Trigger(BusCap::kCauseAlf);
         e.alf++;
         e.alf_ms = millis() ? millis() : 1;
         e.alf_msr = msr;
@@ -113,7 +132,9 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
         // future caller ever runs this with interrupts masked.
         const uint32_t c0 = ARM_DWT_CYCCNT;
         const uint32_t cmax = (F_CPU_ACTUAL / 1000000u) * BusRelease::kAlfWaitUs;
-        while ((LPI2C1_MSR & LPI2C_MSR_BBF) && ARM_DWT_CYCCNT - c0 < cmax) {}
+        while ((LPI2C1_MSR & LPI2C_MSR_BBF) && ARM_DWT_CYCCNT - c0 < cmax) {
+          BusCap::Poll();   // stops an armed capture 1 ms after the ALF; no effect on this wait
+        }
         if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
           ++alf_clean;
           last_stop_us = micros() | 1;
@@ -141,15 +162,60 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
   return r;
 }
 
-// Pad levels for pins 18 (SDA) / 19 (SCL) WITHOUT touching the mux: Teensy's
-// Wire sets the pad mux to ALT3|SION (WireIMXRT.cpp mux_val = 3 | 0x10), so
-// the pad input path is forced on while LPI2C owns the pins, and the fast-GPIO
-// alias GPIO6_PSR (pins 18/19 = GPIO6 bits 17/16 per core_pins.h) reads the
-// pad state. No register is written. Valid whenever Wire has configured the
-// pads (entry, after stage 1, after stage 3); not during stage 2 where
-// pinMode() owns the mux.
-static inline uint8_t pad_sda() { return (GPIO6_PSR >> 17) & 1; }
-static inline uint8_t pad_scl() { return (GPIO6_PSR >> 16) & 1; }
+// Pad levels for pins 18 (SDA) / 19 (SCL) by a one-shot ADC1 conversion.
+// GPIO6_PSR cannot be used: Wire muxes the pads ALT3|SION, yet PSR reads 0 on
+// an idle bus while LPI2C owns them (bench 2026-12-03/04). The ADC input is
+// wired to the pad independent of the mux, so this touches NO pad register:
+// no pinMode, and not analogRead() either, which clears the pad keeper (PKE)
+// of the pin it reads. Only ADC1 is used: SDA = pin 18 = AD_B1_01 = ADC
+// channel 6, SCL = pin 19 = AD_B1_00 = channel 5.
+// Setup is the core's own (analog_init at boot calibrated ADC1: 10 bit,
+// 4x averaging, async clock); this only makes sure the clock gate is on and
+// writes HC0 (software trigger, no interrupt) to start a conversion. The wait
+// is bounded; typical at that setup is 4 x 44 ADC clocks at about 10 MHz, 18-25 us
+// (review figure); a slow ADACK could approach the 60 us bound.
+// While a capture owns the ADCs, BusCap::NewestSample() supplies the reading.
+// Valid at any time, including stage 2 of bus_stuck_recover() (the pads are
+// GPIO outputs/inputs there, the ADC still sees them).
+static uint32_t pad_adc_timeouts = 0;
+
+// Returns the code, and the conversion width in *bits; false on timeout.
+static bool pad_adc_read(uint8_t line, uint16_t* code, uint8_t* bits) {
+  if (BusCap::Running()) {
+    // The capture owns both ADCs (hardware-triggered): never convert here.
+    // No sample yet (the ring only just started) reads as a failed read.
+    uint16_t c;
+    if (!BusCap::NewestSample(line, &c)) return false;
+    *code = c;
+    *bits = 12;
+    return true;
+  }
+  if (!(CCM_CCGR1 & CCM_CCGR1_ADC1(CCM_CCGR_ON))) {
+    CCM_CCGR1 |= CCM_CCGR1_ADC1(CCM_CCGR_ON);
+  }
+  const uint8_t ch = line ? 5 : 6;  // 0 = SDA, 1 = SCL
+  const uint32_t t0 = ARM_DWT_CYCCNT;
+  const uint32_t limit = (F_CPU_ACTUAL / 1000000u) * 60u;  // 60 us
+  ADC1_HC0 = ch;  // starts the conversion, clears COCO0
+  while (!(ADC1_HS & ADC_HS_COCO0)) {
+    if (ARM_DWT_CYCCNT - t0 > limit) {
+      ++pad_adc_timeouts;
+      return false;
+    }
+  }
+  *code = (uint16_t)ADC1_R0;  // reading R0 clears COCO0
+  const uint32_t mode = (ADC1_CFG >> 2) & 3u;
+  *bits = mode == 0 ? 8 : mode == 1 ? 10 : 12;
+  return true;
+}
+// A timeout reads as 1 (idle bus); it is counted and shown on the b line.
+static inline uint8_t pad_read_bit(uint8_t line) {
+  uint16_t c;
+  uint8_t bits;
+  return pad_adc_read(line, &c, &bits) ? BusCap::PadBit(c, bits) : 1;
+}
+static inline uint8_t pad_sda() { return pad_read_bit(0); }
+static inline uint8_t pad_scl() { return pad_read_bit(1); }
 
 static void push_event(uint16_t ev) {
   const uint16_t depth = uint16_t(uint8_t(ring_w - ring_r));
@@ -621,7 +687,7 @@ FLASHMEM static void probe_wpm() {
   // addressed to 0x50: our general-call slave never matches it, so the
   // slave can stay enabled with no echo concern
   Wire.beginTransmission(0x50);
-  const uint8_t err = etx();  // 0 = ACK, 2 = NACK
+  const uint8_t err = etx(nullptr, 0, 0x50);  // 0 = ACK, 2 = NACK
 
   if (err == 0) {
     if (!wpm_present && verbose) Serial.println("PresetBus: WPM detected");
@@ -941,7 +1007,7 @@ FLASHMEM static int card_serve_enable_at(bool on, uint8_t card_lo) {
   if (fw_mode) {
     // Nobody else may already own the address: a live WPM/card ACKs a probe.
     Wire.beginTransmission(addr7);
-    if (etx() == 0) {
+    if (etx(nullptr, 0, addr7) == 0) {
       Serial.printf("PresetBus: firmware card REFUSED - %02X already answers\n", addr7);
       return -5;
     }
@@ -995,9 +1061,9 @@ FLASHMEM static int card_serve_enable_at(bool on, uint8_t card_lo) {
   // under test either way.
   delayMicroseconds(200);
   Wire.beginTransmission(addr7);
-  uint8_t at_card = etx();
+  uint8_t at_card = etx(nullptr, 0, addr7);
   Wire.beginTransmission(0x29);
-  uint8_t at_other = etx();
+  uint8_t at_other = etx(nullptr, 0, 0x29);
   // A firmware card is served from the first moments of power-up, and some
   // module bootloaders (227e, bench 2026-10-20) start polling 0x50 at once,
   // so the probe can find the bus busy (endTransmission 5 = timeout) rather
@@ -1009,9 +1075,9 @@ FLASHMEM static int card_serve_enable_at(bool on, uint8_t card_lo) {
     for (int i = 0; i < 40 && at_card == 5; ++i) {
       delay(25);
       Wire.beginTransmission(addr7);
-      at_card = etx();
+      at_card = etx(nullptr, 0, addr7);
       Wire.beginTransmission(0x29);
-      at_other = etx();
+      at_other = etx(nullptr, 0, 0x29);
     }
     if (at_card == 5 && at_other != 0) {
       Serial.println("PresetBus: card serve self-test skipped, bus busy (a module is already polling the card)");
@@ -1223,7 +1289,7 @@ static int master_probe_card(uint8_t addr7) {
   if (addr7 == BUS200E_CARD_BASE) return wpm_present ? 1 : 0;
   if (!tx_gate_open()) return 1;
   Wire.beginTransmission(addr7);
-  return etx() == 0 ? 1 : 0;
+  return etx(nullptr, 0, addr7) == 0 ? 1 : 0;
 }
 
 static int master_send_frame(const uint8_t *bytes, uint8_t n) {
@@ -1561,7 +1627,8 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
     struct TeensyPins {
       void scl(bool h) { digitalWrite(19, h ? HIGH : LOW); }
       void sda(bool h) { digitalWrite(18, h ? HIGH : LOW); }
-      void wait_us(uint32_t us) { delayMicroseconds(us); }
+      // Poll: an armed capture stops 2 ms after stage 2 began (a byte compare otherwise)
+      void wait_us(uint32_t us) { delayMicroseconds(us); BusCap::Poll(); }
       bool read_sda() { return digitalRead(18); }
       bool read_scl() { return digitalRead(19); }   // valid: mux 5|SION
     } pins;
@@ -1569,6 +1636,7 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
     // the latch powers up 0, and digitalWrite on a non-output pin only sets
     // the pull, so pinMode alone would pull SDA low with SCL high = START.
     // Same order as Wire's force_clock() (WireIMXRT.cpp).
+    BusCap::Trigger(BusCap::kCauseRecover);   // the RECOVER record: clocks and STOP on the wire
     GPIO6_DR_SET = CORE_PIN18_BITMASK | CORE_PIN19_BITMASK;
     pinMode(18, OUTPUT_OPENDRAIN);
     pinMode(19, OUTPUT_OPENDRAIN);
@@ -1576,6 +1644,7 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
     ev.pulses = cr.clocks;
     ev.stop_ok = cr.stop ? 1 : 0;
     if (cr.stop) last_stop_us = micros() | 1;   // the post-STOP gap covers it too
+    BusCap::Poll();
   }
 
   // stage 3: hand the pads back to LPI2C and rebuild both engines
@@ -1975,6 +2044,7 @@ FLASHMEM static void pump_boot_poll() {
 }
 
 void Task() {
+  BusCap::Service();   // nothing unless a capture is armed
   if (!enabled) return;
   Bus200eSetNow(millis());
 
@@ -2028,6 +2098,25 @@ bool Verbose() { return verbose; }
 // One line on what the last BACKUP wrote, by card address. The coverage is
 // live (a later write into the card moves it); bytes= on the master line is
 // the frozen one.
+#ifdef BUSCAP_ENABLED
+// Console ~p: one-shot pad read, both lines: raw code, mV, 0/1. While a
+// capture runs the values are its newest samples (src=cap), else a conversion.
+FLASHMEM void DebugPads() {
+  for (uint8_t line = 0; line < 2; ++line) {
+    uint16_t c = 0;
+    uint8_t bits = 0;
+    const bool ok = pad_adc_read(line, &c, &bits);
+    if (ok) {
+      Serial.printf("BUSCAP,PAD,%s,code=%u,bits=%u,mv=%u,level=%u,src=%s\n", line ? "SCL" : "SDA", c, bits,
+                    BusCap::CodeToMv(c, bits), BusCap::PadBit(c, bits), BusCap::Running() ? "cap" : "adc");
+    } else {
+      Serial.printf("BUSCAP,PAD,%s,ERR,no reading (tmo=%lu)\n", line ? "SCL" : "SDA",
+                    (unsigned long)pad_adc_timeouts);
+    }
+  }
+}
+#endif
+
 FLASHMEM static void print_capture_line() {
   const BusCardCoverage c = *BusCardGetCoverage();
   Serial.printf("capture: verdict=%s contig=%lu extent=%lu wire=%lu data=%lu bursts=%lu rewrites=%lu beyond=%lu",
@@ -2095,8 +2184,17 @@ FLASHMEM void DebugDump() {
                 stats.ring_hw, kRingSize, stats.midi_rx_hw, kMidiRingRx,
                 stats.midi_tx_hw, kMidiRingTx, stats.bus_stuck,
                 stats.bus_recovered);
-  Serial.printf("pads now: scl/sda=%u/%u msr=%08lX (idle bus should read 1/1)\n",
-                pad_scl(), pad_sda(), (unsigned long)LPI2C1_MSR);
+  {
+    uint16_t c_scl = 0, c_sda = 0;
+    uint8_t b_scl = 12, b_sda = 12;
+    const bool ok_scl = pad_adc_read(1, &c_scl, &b_scl);
+    const bool ok_sda = pad_adc_read(0, &c_sda, &b_sda);
+    Serial.printf("pads now: scl/sda=%u/%u (%u/%u mV, adc code %u/%u, %u-bit%s) msr=%08lX tmo=%lu (idle bus should read 1/1, about 3300 mV)\n",
+                  ok_scl ? BusCap::PadBit(c_scl, b_scl) : 1, ok_sda ? BusCap::PadBit(c_sda, b_sda) : 1,
+                  BusCap::CodeToMv(c_scl, b_scl), BusCap::CodeToMv(c_sda, b_sda),
+                  c_scl, c_sda, b_sda, (ok_scl && ok_sda) ? "" : ", TIMEOUT",
+                  (unsigned long)LPI2C1_MSR, (unsigned long)pad_adc_timeouts);
+  }
   // The 2026-12-03 bench read 0/0 above on a working idle bus, so print every
   // candidate source raw until one is proven: fast GPIO6 and slow GPIO1 PSR
   // (bits 17 SDA / 16 SCL), the GPR26 routing word, and both pads' mux words
@@ -2106,11 +2204,11 @@ FLASHMEM void DebugDump() {
                 (unsigned long)IOMUXC_GPR_GPR26,
                 (unsigned long)IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B1_01,
                 (unsigned long)IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B1_00);
-  Serial.printf("etx: ok=%lu nack=%lu alf_to=%lu fef=%lu other=%lu bbf_at_entry=%lu max_us=%lu\n",
+  Serial.printf("etx: ok=%lu nack=%lu alf_to=%lu fef=%lu other=%lu bbf_at_entry=%lu max_us=%lu fef_stale=%lu\n",
                 (unsigned long)etx_stats.ok, (unsigned long)etx_stats.nack,
                 (unsigned long)etx_stats.alf_to, (unsigned long)etx_stats.fef,
                 (unsigned long)etx_stats.other, (unsigned long)etx_stats.bbf_at_entry,
-                (unsigned long)etx_stats.max_us);
+                (unsigned long)etx_stats.max_us, (unsigned long)etx_stats.fef_stale);
   Serial.printf("alf: alf=%lu tmo=%lu last msr=%08lX ssr=%08lX clear_ms last=%lu max=%lu pending=%u\n",
                 (unsigned long)etx_stats.alf, (unsigned long)etx_stats.tmo,
                 (unsigned long)etx_stats.alf_msr, (unsigned long)etx_stats.alf_ssr,

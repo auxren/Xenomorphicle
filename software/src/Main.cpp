@@ -54,6 +54,7 @@
 #include "PhzConfig.h"
 #include "PresetEngine.h"
 #include "PresetBus.h"
+#include "BusCapture.h"
 #include "PresetBusUI.h"
 #include "FwCardScreen.h"
 #include "XyChord.h"
@@ -152,6 +153,10 @@ void FASTRUN CORE_timer_ISR() {
   // profiler's max above is wiped every 16384 ticks
   const uint32_t rt_entry = ARM_DWT_CYCCNT;
   OC::RT::CoreIsrEntry(rt_entry);
+  // Bus capture (console build only, else empty): one byte compare unless a
+  // capture has triggered; then it stops the sampling timer when the
+  // post-trigger time is up, so the stop never waits for the main loop.
+  BusCap::Poll();
 
   using namespace OC;
 
@@ -424,6 +429,26 @@ FLASHMEM static void ConsolePress(char which) {
     OC::ui.Inject(UI::EVENT_BUTTON_PRESS, button, 0);
   }
   Serial.printf("press: %c %s\n", which, hold ? "held" : "tapped");
+}
+#endif
+
+#ifdef BUSCAP_ENABLED
+// Console '~': the 200e bus capture (BusCapture.h, docs/bench-console.md).
+// '~' then one letter: a arm for an arbitration loss (and the recovery after
+// it), o arm for our next transmit, t trigger now, x disarm, s status, d dump
+// the records (format: BusCapCore.h), p read both pads once. Not '%' as the
+// spec says: that prefix is the frequency counter's, and its %t is taken.
+// Any other byte after '~' cancels and is swallowed. Fed after the dialogs
+// that own the console and after the frequency counter, so it never takes a
+// byte from them.
+FLASHMEM static bool BusCapConsoleByte(int cmd) {
+  static BusCap::ConsolePrefix prefix;
+  const int k = prefix.Feed(cmd, millis());
+  if (k == BusCap::ConsolePrefix::kNone) return false;
+  if (k == BusCap::ConsolePrefix::kEaten) return true;
+  if (k == 'p') OC::PresetBus::DebugPads();
+  else BusCap::Console((char)k);
+  return true;
 }
 #endif
 
@@ -2007,6 +2032,10 @@ FLASHMEM __attribute__((noinline)) void loop() {
         // meter's d/Q prompts, the 259e arguments) must see every byte, '%' included.
         if (FreqConsoleByte(cmd)) continue;
 #endif
+#ifdef BUSCAP_ENABLED
+        // '~' (200e bus capture): ~a ~o ~t ~x ~s ~d ~p. Last in the chain.
+        if (BusCapConsoleByte(cmd)) continue;
+#endif
         switch (cmd) {
 #ifdef PRINT_DEBUG
           case 'z':
@@ -2017,6 +2046,9 @@ FLASHMEM __attribute__((noinline)) void loop() {
             Serial.println("X force 16 ADC capture re-aligns at varied trigger phases (ADC,REALIGN,count=n)");
             Serial.println("j<key> press the panel: l r a b z x y tap, capitals hold, [ ] encL, - + encR");
             Serial.println("%r frequency counter reading (SFREQ,...)  %c+0012.3 clock ppm  %cx clear  %gf/%gs gate");
+#ifdef BUSCAP_ENABLED
+            Serial.println("~a arm bus capture on ALF  ~o on our next transmit  ~t trigger now  ~x disarm  ~s status  ~d dump  ~p pads");
+#endif
 #endif
             Serial.printf("I app ISR [%s]   D display [%s]   L app loop [%s]\n",
                           OC::CORE::app_isr_enabled ? "on" : "OFF",

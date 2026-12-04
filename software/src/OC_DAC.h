@@ -152,6 +152,11 @@ public:
     }
   };
 
+  // True when this physical channel has a valid autotune / Tune table.
+  static bool autotune_valid(int channel) {
+    return autotune_calibration_data_ && autotune_calibration_data_->channels[channel].is_valid();
+  }
+
   // Init internals and SPI interface
   //
   // Any changes to calibration_data and autotune_calibration_data are managed

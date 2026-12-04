@@ -146,3 +146,50 @@ oscillator's audio goes into the Xeno's **IN L**.
 - Whether to keep FreqMeasure as a selectable alternative source.
 - The exact stability tolerance and number of gates per point.
 - Host tests for the convergence logic with a simulated oscillator.
+
+## Amendment (owner, 2026-12-04): on everywhere
+
+A tuned output (its `OC::DAC` autotune table is valid, set by the oscillator
+Tune or the o_C autotuner) stays corrected in every app until the user Clears
+it, across reboots and preset recalls, with no per-app switch to manage. The
+correction is a function of the hardware table (`DAC::autotune_valid`), not of
+the per-app I/O "Tuning" setting: `IOSettings::autotune_data_enabled(ch)` is
+now "table valid and not opted out" (`src/TuneCorrection.h`). An app may opt
+single physical outputs out with `IOSettings::set_tune_optout(mask)`; the mask
+is not stored and not part of a preset, and the default is none. The
+LinnStrument app opts out every output that is not Pitch, Note or Bend in the
+current mode (and the clock bridge's); the References app opts out the output
+it is autotuning, so the measurement is of the uncorrected DAC. The "Tuning"
+row in the I/O menu is a read-only status ("Tuned" / "----"); its stored value
+is no longer read, and a Captain SysEx write to it is accepted and ignored.
+This supersedes the earlier "Tune sets the app's Tuning" design (reverted).
+Clear (Tune screen, Cal Routine, autotuner long-press) invalidates the table
+and so ends the correction everywhere; persistence is unchanged (GLOBALS.CFG,
+boot restore only).
+
+## Amendment (owner request, 2026-12-04): slower, averaged measurement
+
+Bench runs on a Buchla 258 showed the oscillator had not settled and a single
+counter result was not a reading. The Failure policy's "valid result whose
+spread across repeated gates stays within a small tolerance" and the builder's
+settle/gate/tolerance choices are now fixed as follows (`OscTune.h`,
+`OscTuneGlue.h`):
+
+- **Settle** 400 ms after every code change (was 150), then the counter result
+  whose gate straddles the settle is dropped as before.
+- **Reading** = the mean (in the log domain) of N = 4 consecutive OK counter
+  results (status OK, 1 sigma under 2 cents) whose spread, max to min, is at
+  most 2 cents. If the first window is wider, the window slides over the next
+  results, up to 8 results in all; no window within 2 cents delivers a not-ok
+  reading, and the state machine retries once and then reports no signal. A
+  result that is not OK restarts the window; three in a row give up at once.
+  2 cents is the counter's own limit, and keeps the mean's error under the 1
+  cent convergence tolerance for a settled pitch.
+- **Gate**: SLOW (1 s) while the last good frequency is unknown or below
+  60 Hz, else FAST (0.1 s; under 60 Hz it holds fewer than six cycles). The
+  first point therefore starts SLOW. The user's gate is restored after the run.
+  The audio profile cannot count below 10 Hz at all.
+- **Timeouts**: 3 s without a new result, 12 s per reading (the straddle plus 8
+  SLOW gates, with margin).
+- **Run time**: a FAST point costs 0.9 s per reading (0.4 settle, 0.1 straddle,
+  0.4 window), a SLOW point 5.4 s. A full run is about one minute.

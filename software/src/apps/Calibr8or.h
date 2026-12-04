@@ -454,7 +454,10 @@ public:
 
             // apply scaling and offset, and send out to DAC
             int output_cv = cfg.last_note;
-            if ( !io_settings().autotune_data_enabled(sel_chan) )
+            // scale_factor is the manual counterpart of the Tune table: skip it
+            // when THIS output is tuned (HS::IOFrame::Send writes output ch to
+            // DAC channel ch), so it is never corrected twice.
+            if ( !io_settings().autotune_data_enabled(ch) )
                 output_cv = output_cv * (CAL8OR_PRECISION + cfg.scale_factor) / CAL8OR_PRECISION;
             output_cv += cfg.offset;
             Out(ch, output_cv);

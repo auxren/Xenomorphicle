@@ -1,0 +1,48 @@
+== 12:08:02
+hw: ring=11/256 midi_rx=0/32 midi_tx=7/128 | stuck=10 recovered=0
+etx: ok=195 nack=299 alf_to=6 fef=6 other=0 bbf_at_entry=0 max_us=1269
+alf: alf=6 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=103 pending=0
+collide: alf_clean=0 alf_limbo=6 backoff_len=6
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=2140,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2525,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=2037,n=2304,trig=302,post=2002,post_exp=2000,tx_start=-1,overruns=0,late=0
+== 12:08:32
+hw: ring=11/256 midi_rx=0/32 midi_tx=11/128 | stuck=23 recovered=0
+etx: ok=771 nack=305 alf_to=19 fef=6 other=0 bbf_at_entry=0 max_us=1588
+alf: alf=19 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=224 pending=0
+collide: alf_clean=0 alf_limbo=19 backoff_len=4
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=32762,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2525,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=32659,n=2304,trig=302,post=2002,post_exp=2000,tx_start=-1,overruns=0,late=0
+== 12:09:03
+hw: ring=11/256 midi_rx=0/32 midi_tx=30/128 | stuck=37 recovered=0
+etx: ok=1528 nack=312 alf_to=33 fef=6 other=0 bbf_at_entry=0 max_us=1736
+alf: alf=33 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=224 pending=0
+collide: alf_clean=0 alf_limbo=33 backoff_len=4
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=63389,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2525,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=63286,n=2304,trig=302,post=2002,post_exp=2000,tx_start=-1,overruns=0,late=0
+== 12:09:33
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=50 recovered=0
+etx: ok=2010 nack=318 alf_to=46 fef=6 other=0 bbf_at_entry=0 max_us=1736
+alf: alf=46 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+collide: alf_clean=0 alf_limbo=46 backoff_len=0
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=94010,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2525,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=93907,n=2304,trig=302,post=2002,post_exp=2000,tx_start=-1,overruns=0,late=0
+== 12:10:04
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=62 recovered=0
+etx: ok=2465 nack=324 alf_to=58 fef=6 other=0 bbf_at_entry=0 max_us=1736
+alf: alf=58 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+collide: alf_clean=0 alf_limbo=58 backoff_len=0
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=124646,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2525,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=124543,n=2304,trig=302,post=2002,post_exp=2000,tx_start=-1,overruns=0,late=0
+== 12:10:35
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=72 recovered=0
+etx: ok=2787 nack=328 alf_to=67 fef=6 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=67 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+collide: alf_clean=0 alf_limbo=67 backoff_len=0
+BUSCAP,STATUS,armed=off,phase=idle,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,etc_err=0,dma_err=0,ring=0,slots=1
+BUSCAP,SLOT,0,cause=ALF,age_ms=155262,n=4096,trig=3095,post=1001,post_exp=1000,tx_start=2525,overruns=0,late=0
+BUSCAP,SLOT,1,cause=RECOVER,age_ms=155159,n=2304,trig=302,post=2002,post_exp=2000,tx_start=-1,overruns=0,late=0

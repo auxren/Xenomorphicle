@@ -1,0 +1,110 @@
+=== selftest ===
+build: Dec  4 2026 11:39:56 git=2884ff17 image=866304 etext=0004D868
+uptime=2814s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796387206 s = 12:26:46 on day 20791 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 76840 bytes never touched (of ~79968 free; 0 = guard hit)
+loop rate ~144873 Hz
+core delta5ms=84 (expect ~83)
+heap free: 193816 bytes (RAM2)  holes=5 hole_free=55964 largest_run=193816
+audio i16 pool: 0 now / 4 max   cpu: 5.4% now / 8.5% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 388KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=84  stuck=0/193
+captain: poll_gap_max=65725us echoes=0 dumps=3
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 6 of 11 rows FAIL (xrun=34 missed=12143 loop_max=217123us; 'T' for detail)
+=== selftest done ===
+
+=== t
+=== selftest ===
+build: Dec  4 2026 11:39:56 git=2884ff17 image=866304 etext=0004D868
+uptime=2817s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796387209 s = 12:26:49 on day 20791 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 76840 bytes never touched (of ~79968 free; 0 = guard hit)
+loop rate ~142791 Hz
+core delta5ms=83 (expect ~83)
+heap free: 193816 bytes (RAM2)  holes=5 hole_free=55964 largest_run=193816
+audio i16 pool: 0 now / 4 max   cpu: 5.1% now / 8.5% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 388KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=84  stuck=0/193
+captain: poll_gap_max=66521us echoes=0 dumps=3
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 6 of 11 rows FAIL (xrun=34 missed=12144 loop_max=217123us; 'T' for detail)
+=== selftest done ===
+
+=== Qp
+INCAL#,version=1,mask=FF,stored=yes,scale=15360,octave_mv=1200
+INCAL,CH,1,C,gain_uv=-2759.3,offset_mv=10026.37,verify_mv=0.5,src=1,range=-1271..10026,apps=curve
+INCAL,CH,2,C,gain_uv=-2760.4,offset_mv=10038.41,verify_mv=0.4,src=2,range=-1265..10037,apps=curve
+INCAL,CH,3,C,gain_uv=-2759.0,offset_mv=10050.60,verify_mv=0.5,src=3,range=-1247..10050,apps=curve
+INCAL,CH,4,C,gain_uv=-2761.3,offset_mv=10050.58,verify_mv=0.5,src=4,range=-1256..10050,apps=curve
+INCAL,CH,5,C,gain_uv=-2757.7,offset_mv=10024.59,verify_mv=0.6,src=5,range=-1267..10024,apps=curve
+INCAL,CH,6,C,gain_uv=-2759.4,offset_mv=10038.65,verify_mv=0.4,src=6,range=-1260..10037,apps=curve
+INCAL,CH,7,C,gain_uv=-2757.1,offset_mv=10042.11,verify_mv=0.5,src=7,range=-1248..10042,apps=curve
+INCAL,CH,8,C,gain_uv=-2758.3,offset_mv=10026.83,verify_mv=0.6,src=8,range=-1267..10027,apps=curve
+
+=== b
+--- PresetBus ---
+fwcard: armed=0 serving=0 used=0 size=65536 ptr_bytes=2
+boot timeline ms: setup entered 335, after Wire.begin 335, after early card 336, after Serial.begin 2387
+fwcard timing: Init at +335 ms, serving from +0 ms, first module read at +0 ms
+loop rate ~144246 Hz
+core_ticks=47003981 delta5ms=83 display_en=1 app_isr=1 app_loop=1
+enabled=1 remote=1 module_addr=3C verbose=0
+wpm=absent owner_0x50=none dialect=v1/long (long=16 short=0) probes=528
+bcast: tx=0 drop=0 queued=0
+isr=55511 starts=5630 stops=5633 bytes=49876 ring_ovf=0 rsf_glitches=0
+diag: core middle hook +298 ms, late hook +324 ms
+diag: first slave isr at +8000 ms; addresses seen (sasr@ms):
+hw: ring=11/256 midi_rx=0/32 midi_tx=84/128 | stuck=193 recovered=0
+pads now: scl/sda=1/1 (3297/3297 mV, adc code 1022/1022, 10-bit) msr=00000701 tmo=0 (idle bus should read 1/1, about 3300 mV)
+pads raw: gpio6_psr=341C3000 gpio1_psr=341C3000 gpr26=FFFFFFFF mux_sda=00000013 mux_scl=00000013
+etx: ok=5471 nack=520 alf_to=141 fef=9 other=0 bbf_at_entry=0 max_us=1790
+alf: alf=141 tmo=0 last msr=02000801 ssr=03005004 clear_ms last=103 max=225 pending=0
+collide: alf_clean=0 alf_limbo=141 backoff_len=0
+slave now: ssr=00005004 scfgr1=00000102 sier=00000302 nvic=1
+stuckev: t=2740745 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@2687101 [00 00 00 00] lastrx@2652326 isr=55446
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=2743810 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@2687101 [00 00 00 00] lastrx@2652326 isr=55446
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=2746875 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@2687101 [00 00 00 00] lastrx@2652326 isr=55446
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=2749940 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@2687101 [00 00 00 00] lastrx@2652326 isr=55446
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=2753005 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@2687101 [00 00 00 00] lastrx@2652326 isr=55446
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=2756070 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@2687101 [00 00 00 00] lastrx@2652326 isr=55446
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=2759135 held_ms=3000 msr=02002001 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@2687101 [00 00 00 00] lastrx@2652326 isr=55446
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=0 limbo=0 stop_ok=0
+stuckev: t=2804297 held_ms=3000 msr=02000301 scl/sda in=1/0 s1=1/0 s3=1/1 end=0 lasttx@2798297 [04 5C 22 1A] lastrx@2798298 isr=55510
+  slave: ssr=03005004 ssr_s1=03005004 scfgr1=00000102 sier=00000302 nvic=1 ms_since_alf=0 pulses=2 limbo=0 stop_ok=1
+midi tx ring: merged=9406 promoted=0 dropped=0
+frames=5487 dropped=143 query_tx=0 query_retry=0
+midi: rx=0 rx_ovf=0 tx=5359 tx_drop=0 tx_merged=9406
+cal replies: drops=0
+engine: last_slot=29 was_save=1 busy=0
+master: state=IDLE error=NONE mod=00 card_lo=00 restore=0 bytes=0 acked=0
+capture: verdict=EMPTY contig=0 extent=0 wire=0 data=0 bursts=0 rewrites=0 beyond=0 first_hole=0000
+query: state=FAILED error=NO_RESPONSE mod=5C stray=0 ver=""
+decoded commands (159 total, newest first):
+  DROPPED    arg=4 mod=00 card=00 off=0000
+  QRY_REPLY  arg=1 mod=5E card=FF off=0000
+  QRY_REPLY  arg=1 mod=28 card=FF off=0000
+  QRY_REPLY  arg=1 mod=5C card=FF off=0000
+  QRY_REPLY  arg=1 mod=5E card=FF off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  QRY_REPLY  arg=1 mod=5C card=FF off=0000
+  QRY_REPLY  arg=1 mod=5E card=FF off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+
