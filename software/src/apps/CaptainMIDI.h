@@ -29,6 +29,7 @@
 #include "PresetEngine.h"
 #include "../TuneCorrection.h"
 #include "RtStats.h"
+#include "BusThruDefaults.h"
 
 static constexpr int MIDI_SETUP_COUNT = 4;
 static constexpr int MIDI_PARAMETER_COUNT = 40;
@@ -867,15 +868,15 @@ public:
     struct DeviceProfile {
         uint16_t vid = 0, pid = 0;
         uint8_t setup = 0;
-        // Suppress (not enable) so a profile stored before this existed
-        // reads 0 and keeps the old always-on behavior.
-        uint8_t no_bus_thru = 0;
+        // Suppress (not enable): a profile stored before this existed reads
+        // 0 = on. New profiles default to suppressed.
+        uint8_t no_bus_thru = BusThru::kDefaultNoBusThru;
         char name[9] = "";   // 8 chars from the USB product string
     };
     DeviceProfile profiles[kDeviceProfiles];
     // live per-port copy of the profile's bus-thru choice; a device with no
-    // profile plays to the bus, as it always did
-    uint8_t port_no_bus_thru[2] = {0, 0};
+    // profile does NOT play to the bus (default off)
+    uint8_t port_no_bus_thru[2] = {BusThru::kDefaultNoBusThru, BusThru::kDefaultNoBusThru};
     // stable copy of each port's product string, taken once when the device
     // settles - the draw path must never touch the live USB buffer
     char port_name_[2][9] = {{0}, {0}};
@@ -908,7 +909,8 @@ public:
                 profiles[i].vid = (data >> 32) & 0xFFFF;
                 profiles[i].pid = (data >> 16) & 0xFFFF;
                 profiles[i].setup = constrain((int)(data & 0xFF), 0, kNumSetups - 1);
-                profiles[i].no_bus_thru = (data >> 8) & 1;
+                // no choice bit = saved before bus thru defaulted off
+                profiles[i].no_bus_thru = BusThru::ProfileNoBusThru(data);
                 if (PhzConfig::getValue(DEVICE_PROFILE_KEY + 16 + i, data)) {
                     memcpy(profiles[i].name, &data, 8);
                     profiles[i].name[8] = 0;
@@ -947,7 +949,10 @@ public:
                 if (!profiles[i].vid) slot = i;
         if (slot < 0) return -1;   // table full: worded as 'full' in the UI
         // re-binding a known device keeps its bus-thru choice
-        const uint8_t keep_bus = profiles[slot].no_bus_thru;
+        // (a new profile takes the port's live choice, so Bus switched on
+        // for an unbound device survives binding it)
+        const uint8_t keep_bus = profiles[slot].vid ? profiles[slot].no_bus_thru
+                                                    : port_no_bus_thru[port];
         profiles[slot] = { vid, pid, uint8_t(setup % kNumSetups), keep_bus, "" };
         const uint8_t *pn = usbHostMIDI[port].product();
         for (int c = 0; pn && pn[c] && c < 8; ++c)
@@ -994,7 +999,7 @@ public:
             seen_vid[port] = vid;
             seen_pid[port] = pid;
             if (!vid) {                            // departure
-                port_no_bus_thru[port] = 0;        // next device starts on
+                port_no_bus_thru[port] = BusThru::kDefaultNoBusThru;   // next device starts off
                 port_name_[port][0] = 0;
                 continue;
             }
@@ -1011,7 +1016,7 @@ public:
             const int i = FindProfile(vid, pid);
             // bus-thru follows the DEVICE: applied even when the setup
             // switch below is held back by unsaved edits
-            port_no_bus_thru[port] = (i >= 0) ? profiles[i].no_bus_thru : 0;
+            port_no_bus_thru[port] = (i >= 0) ? profiles[i].no_bus_thru : BusThru::kDefaultNoBusThru;
             if (i < 0) {
                 // recognition feedback only, no action implied
                 if (!quiet)
@@ -2294,7 +2299,7 @@ FLASHMEM void AppCaptainMIDI::PersistProfiles() {
         if (profiles[i].vid)
             v = kProfileMagic | (uint64_t(profiles[i].vid) << 32) |
                 (uint64_t(profiles[i].pid) << 16) | profiles[i].setup |
-                (profiles[i].no_bus_thru ? (uint64_t(1) << 8) : 0);
+                BusThru::ProfileBusBits(profiles[i].no_bus_thru);
         PhzConfig::setValue(DEVICE_PROFILE_KEY + i, v);
         uint64_t nm = 0;
         memcpy(&nm, profiles[i].name, 8);
