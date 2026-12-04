@@ -57,7 +57,7 @@ static uint32_t last_rx_ms = 0;
 // (QueueMidiTx, which runs in ISR context, only enqueues), so plain counters
 // are safe. etx() returns exactly what Wire.endTransmission() returned.
 struct EtxStats {
-  uint32_t ok, nack, alf_to, fef, other;   // codes 0 ok, 2 NACK, 4 arbitration lost / timeout / pin-low, 5 FIFO error
+  uint32_t ok, nack, alf_to, fef, other, fef_stale;   // codes 0 ok, 2 NACK, 4 arbitration lost / timeout / pin-low, 5 FIFO error
   uint32_t bbf_at_entry;                   // BBF set just before the call (wait_idle/force_clock path)
   uint32_t max_us;                         // longest endTransmission
   uint32_t last_tx_ms;                     // last call (any address)
@@ -90,6 +90,10 @@ static uint32_t alf_clean = 0, alf_limbo_n = 0;
 static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
   EtxStats &e = etx_stats;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;
+  // A stale FEF makes Wire.endTransmission() return 5 without sending (it
+  // never clears the flag itself): clear it first, and count it.
+  const uint32_t stale = BusRelease::StaleMsrClearMask(LPI2C1_MSR);
+  if (stale) { LPI2C1_MSR = stale; e.fef_stale++; }
   const uint32_t t0 = micros();
   const uint8_t r = Wire.endTransmission();
   const uint32_t dt = micros() - t0;
@@ -2106,11 +2110,11 @@ FLASHMEM void DebugDump() {
                 (unsigned long)IOMUXC_GPR_GPR26,
                 (unsigned long)IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B1_01,
                 (unsigned long)IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B1_00);
-  Serial.printf("etx: ok=%lu nack=%lu alf_to=%lu fef=%lu other=%lu bbf_at_entry=%lu max_us=%lu\n",
+  Serial.printf("etx: ok=%lu nack=%lu alf_to=%lu fef=%lu other=%lu bbf_at_entry=%lu max_us=%lu fef_stale=%lu\n",
                 (unsigned long)etx_stats.ok, (unsigned long)etx_stats.nack,
                 (unsigned long)etx_stats.alf_to, (unsigned long)etx_stats.fef,
                 (unsigned long)etx_stats.other, (unsigned long)etx_stats.bbf_at_entry,
-                (unsigned long)etx_stats.max_us);
+                (unsigned long)etx_stats.max_us, (unsigned long)etx_stats.fef_stale);
   Serial.printf("alf: alf=%lu tmo=%lu last msr=%08lX ssr=%08lX clear_ms last=%lu max=%lu pending=%u\n",
                 (unsigned long)etx_stats.alf, (unsigned long)etx_stats.tmo,
                 (unsigned long)etx_stats.alf_msr, (unsigned long)etx_stats.alf_ssr,
