@@ -116,6 +116,19 @@ The Scope counts the frequency of its trigger trace when that is an audio or CV 
 
 The audio inputs are AC-coupled (1.6 Hz); put the Scope on a CV input for anything slower. The counter runs only while the Scope is open and not on the app menu.
 
+### 200e bus capture (`~`)
+Console build only. The module records SDA (pin 18) and SCL (pin 19) with its two ADCs, 1 MS/s per line, 10 bit, into a ring of 4096 samples (4.1 ms), and freezes it shortly after a trigger. Spec: `docs/superpowers/specs/2026-12-04-bus-capture-design.md`; decoder: `tools/buscap/`. The prefix is `~`, not the spec's `%` (that one is the frequency counter's, and its `%t` was taken). `~` then one letter, no Enter; any other byte cancels and is swallowed. Disarmed at every boot; disarmed, no register is touched and no memory is held.
+
+| keys | action |
+|---|---|
+| `~a` | arm for an arbitration loss (ALF). The record stops 1 ms after our transmit returns ALF (about 3 ms before it is kept). The capture then re-arms once for our recovery: if stage 2 of the bus-stuck recovery starts within 10 s, a second record (`RECOVER`, at least 200 us before, 2 ms after) shows its clocks and STOP. Arming discards older records |
+| `~o` | arm for our next master transmit (`OWNTX`): the record starts with the frame (`tx=`, `tx_start=`), for references on a known frame |
+| `~t` | trigger now (`MANUAL`). Armed already: the record holds the 3 ms before. Not armed: arms first, so the record is only the 1 ms after |
+| `~x` | disarm: stops the timer and the DMA, puts the ADCs back for the one-shot pad reads, frees the ring. Records are kept; `~x` again frees them (19 KB of heap) |
+| `~s` | `BUSCAP,STATUS,armed=,phase=,rate_hz=,bits=,adck_hz=,conv_ns=,etc_err=,dma_err=,...` then one `BUSCAP,SLOT,...` line per record: cause, age, `n`, `trig`, `post` (samples after the trigger) against `post_exp` (what the elapsed time says; a shortfall is lost samples), `late=1` if the stop came after the ring had overwritten the trigger |
+| `~d` | dump every record, oldest first (ALF, then RECOVER), format version 1: `BUSCAP 1` ... `END <n>`, one line of 6 hex digits per sample (SDA code, SCL code). About 29 KB per full record |
+| `~p` | read both pads once: `BUSCAP,PAD,SDA,code=,bits=,mv=,level=,src=` and the same for SCL (`src=cap` while a capture runs: its newest sample) |
+
 ### 259e calibration module, read-only (`=`)
 Every letter of the console is taken, so this is `=`. It reads a 259e running the calibration firmware (31.2C4) over the 200e bus; it never writes: **there is no PUT and no COMMIT in `=`** (the raw-frame sender `W` above can send both; only the Cal Routine app is meant to). The bus address is two hex digits (259e `28`-`2B`, the 251e `5C`: **`=5Cs` only**; `=5Cr` and `=5Ca0` are 259e readers, wrong for a 251e's 38-byte record), then one command; no Enter.
 
