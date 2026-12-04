@@ -56,7 +56,7 @@ static uint32_t last_rx_ms = 0;
 // (QueueMidiTx, which runs in ISR context, only enqueues), so plain counters
 // are safe. etx() returns exactly what Wire.endTransmission() returned.
 struct EtxStats {
-  uint32_t ok, nack, alf_to, fef, other;   // codes 0, 2, 4 (other error), 5 (timeout)
+  uint32_t ok, nack, alf_to, fef, other;   // codes 0 ok, 2 NACK, 4 arbitration lost / timeout / pin-low, 5 FIFO error
   uint32_t bbf_at_entry;                   // BBF set just before the call (wait_idle/force_clock path)
   uint32_t max_us;                         // longest endTransmission
   uint32_t last_tx_ms;                     // last call (any address)
