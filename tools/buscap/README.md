@@ -1,7 +1,7 @@
 # buscap: decode a Xenomorpher 200e-bus capture
 
 The Xenomorpher samples SDA (pin 18) and SCL (pin 19) with its two ADCs around
-an ALF and dumps the ring on the console (`%d`). `buscap.py` turns that dump
+an ALF and dumps the ring on the console (`~d`). `buscap.py` turns that dump
 into a timeline. Spec: `docs/superpowers/specs/2026-12-04-bus-capture-design.md`.
 
 ```
@@ -84,21 +84,21 @@ noise, glitches, and any sample rate or 8/10/12-bit resolution.
 
 ## Bench reference plan (needs an Arbiter grant; Qp before and after)
 
-Console prefix is `%`: `%a` arm for ALF, `%o` arm for our next transmit, `%t`
-trigger now, `%x` disarm, `%s` status, `%d` dump, `%p` one-shot pad read.
+Console prefix is `~`: `~a` arm for ALF, `~o` arm for our next transmit, `~t`
+trigger now, `~x` disarm, `~s` status, `~d` dump, `~p` one-shot pad read.
 
-- **G1 idle.** `%p` on an idle bus: both lines 1 and about 3300 mV. `b` "pads
+- **G1 idle.** `~p` on an idle bus: both lines 1 and about 3300 mV. `b` "pads
   now" also 1/1. Proves the ADC sees a pad muxed to LPI2C.
-- **G2 our own low.** `%o`, then send the standing frame `W04002214FF` with
-  polling on, then `%d` and decode. The bytes must match exactly; the `master
+- **G2 our own low.** `~o`, then send the standing frame `W04002214FF` with
+  polling on, then `~d` and decode. The bytes must match exactly; the `master
   data` lows are our driver's level under the real bus load.
 - **G3 module ACK.** The same capture holds the receivers' ACK slots: their
   `receiver ACK` low is the C8051 reference. Write the G2/G3 medians to
   `refs.json` (`{"ours": <mV>, "c8051": <mV>}`).
-- **G4 no harm.** `%a` armed for 10 minutes with LinnStrument bus traffic; the
+- **G4 no harm.** `~a` armed for 10 minutes with LinnStrument bus traffic; the
   `etx`/`alf`/`stuck` counters must rise no faster than disarmed, and audio
-  shows no new xruns. `%s` shows overruns; `%x` when done.
-- **G5 real event.** `%a` armed during the byte-4 reproduction; after the ALF
-  `%s`, then `%d`, then `buscap.py dump.txt --refs refs.json`. The ALF block
+  shows no new xruns. `~s` shows overruns; `~x` when done.
+- **G5 real event.** `~a` armed during the byte-4 reproduction; after the ALF
+  `~s`, then `~d`, then `buscap.py dump.txt --refs refs.json`. The ALF block
   gives the bit index and who held SDA; the RECOVER block shows our clocks, STOP
   and the final line states.

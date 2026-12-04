@@ -28,7 +28,7 @@ Source requirements: `docs/bench-evidence/259e-byte4-fault.md` §5 and §7a.
   **GPIO cannot read these pads while LPI2C owns them.** The ADC input is
   wired to the pad independent of the mux, so the ADC can (to be proven by
   bench gate G1).
-- ADC1, ADC2, ADC_ETC and QTimer4 are unused on the Xeno: `OC_ADC.cpp`'s
+- ADC1, ADC2 and ADC_ETC are unused on the Xeno (QTimer4 channel 3 + XBAR1 drive the CV ADC FlexIO trigger; the capture uses channel 0): `OC_ADC.cpp`'s
   built-in path runs only when `ADC33131D_Uses_FlexIO` is false; on the Xeno
   it is true (CV in uses the external MCP33131D over FlexIO2).
 - The bus runs at 100 kHz (`PresetBus.cpp` `Wire.setClock(100000)`):
@@ -67,14 +67,14 @@ Source requirements: `docs/bench-evidence/259e-byte4-fault.md` §5 and §7a.
    once with cause `RECOVER`, triggered at the start of stage 2 if it comes
    within 10 s; that record keeps ~200 us before and ~2 ms after. Each record
    is copied out of the DMA ring into its own slot (2 slots: ALF, RECOVER),
-   so `%d` dumps both.
-4. **Console.** Prefix `%` (free in `Main.cpp`):
-   - `%a` arm (ALF trigger), `%o` arm for the next own transmit, `%t`
-     trigger now (arms first if needed), `%x` disarm;
-   - `%s` status: armed?, cause and age of the last capture, actual sample
+   so `~d` dumps both.
+4. **Console.** Prefix `~` (`%` is the frequency counter's):
+   - `~a` arm (ALF trigger), `~o` arm for the next own transmit, `~t`
+     trigger now (arms first if needed), `~x` disarm;
+   - `~s` status: armed?, cause and age of the last capture, actual sample
      rate and resolution, DMA/ADC overrun counts;
-   - `%d` dump the last frozen capture (format below);
-   - `%p` one-shot pad read: both lines, raw code, mV and 0/1.
+   - `~d` dump the last frozen capture (format below);
+   - `~p` one-shot pad read: both lines, raw code, mV and 0/1.
    **Default disarmed at every boot**: with nothing armed the build behaves
    exactly as today (no ADC clocks enabled, no DMA running, no timer).
    Disarm stops the timer and DMA and leaves the pads untouched.
@@ -127,7 +127,7 @@ tx=<hex bytes, address byte first, or -> tx_start=<index or -1>
 END <n>
 ```
 
-`%d` prints every filled slot in order (ALF, then RECOVER), each a complete
+`~d` prints every filled slot in order (ALF, then RECOVER), each a complete
 block from `BUSCAP 1` to `END`; the decoder handles several blocks per input.
 For a RECOVER record `tx=` is `-` (recovery is bit-banged, not a Wire
 frame) and the decoder reports clocks, STOP and line states instead of
@@ -161,9 +161,9 @@ header with no hardware access (`src/BusCapCore.h`), tested by
 
 ## Bench reference plan (needs an Arbiter grant; no bench before it)
 
-- **G1 idle**: `%p` on an idle bus reads 1/1 and ~3.3 V on both lines; `b`
+- **G1 idle**: `~p` on an idle bus reads 1/1 and ~3.3 V on both lines; `b`
   "pads now" reads 1/1. Proves the ADC sees a pad muxed to LPI2C.
-- **G2 our own low**: `%o` then a known frame we send (the standing
+- **G2 our own low**: `~o` then a known frame we send (the standing
   `W04002214FF`, polling on). The decoder must reproduce our bytes
   exactly; its low periods during our data bits give **our driver's low
   level** under the real bus load.
