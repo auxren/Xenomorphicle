@@ -64,6 +64,9 @@ constexpr float target_multipliers_2V0[OCTAVES] = {
 
 namespace OC {
 
+// OC_apps.h; declared here so this header needs no app-layer include.
+void SaveGlobalSettingsNow();
+
 enum AUTO_MENU_ITEMS {
   DATA_SELECT,
   AUTOTUNE,
@@ -658,6 +661,9 @@ private:
         case CONTROL_BUTTON_DOWN:
           global_settings.autotune_calibration_data.Reset();
           for (auto &sc : autotune_scale) sc = 0;
+          // Persist the reset (UI event, loop context): a cleared table that
+          // lived in RAM only came back from GLOBALS.CFG on the next boot.
+          SaveGlobalSettingsNow();
         break;
         case CONTROL_BUTTON_L: 
         break;
