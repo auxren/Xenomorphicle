@@ -75,7 +75,7 @@ static EtxStats etx_stats;
 
 // Collision handling (BusRelease.h). last_stop_us: our own STOPs (etx) and
 // STOPs our slave sees (ISR); tx_gate_open() keeps kStopGapUs after it.
-// backoff_until_ms: random 2-9 ms after an arbitration loss. alf_limbo: an
+// backoff: 1.5 s + 2-9 ms random after an arbitration loss. alf_limbo: an
 // ALF whose winner sent no STOP within kAlfWaitUs; bus_stuck_check() then
 // uses a 50 ms no-activity threshold instead of 3 s.
 static volatile uint32_t last_stop_us = 0;
@@ -123,7 +123,7 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
           ++alf_limbo_n;
         }
         if (!backoff_seed) backoff_seed = micros() ^ (LPI2C1_SSR << 7) ^ 0xA5A5u;
-        backoff.Start(millis(), BusRelease::Backoff(backoff_seed));
+        backoff.Start(millis(), BusRelease::AlfPauseMs(backoff_seed));
       } else {
         e.tmo++;
       }
@@ -1505,6 +1505,7 @@ struct StuckEv {
   uint8_t  nvic_en;      // LPI2C1 IRQ enabled in the NVIC
   uint8_t  pulses;       // SCL pulses stage 2 needed to free SDA (0 = SDA was free)
   uint8_t  limbo;        // fired on the 50 ms post-ALF threshold
+  uint8_t  stop_ok;      // stage 2 saw SDA rise with SCL high (a real STOP)
 };
 static StuckEv stuck_ev[8];
 static uint32_t stuck_ev_n = 0;
@@ -1567,8 +1568,9 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
     GPIO6_DR_SET = CORE_PIN18_BITMASK | CORE_PIN19_BITMASK;
     pinMode(18, OUTPUT_OPENDRAIN);
     pinMode(19, OUTPUT_OPENDRAIN);
-    ev.pulses = BusRelease::ReleaseSda(pins);
-    BusRelease::GenerateStop(pins);
+    const BusRelease::ClearResult cr = BusRelease::ClearToStop(pins);
+    ev.pulses = cr.clocks;
+    ev.stop_ok = cr.stop ? 1 : 0;
   }
 
   // stage 3: hand the pads back to LPI2C and rebuild both engines
@@ -2122,9 +2124,9 @@ FLASHMEM void DebugDump() {
                   (unsigned long)e.lasttx_ms,
                   e.b[0], e.b[1], e.b[2], e.b[3],
                   (unsigned long)e.lastrx_ms, (unsigned long)e.isr);
-    Serial.printf("  slave: ssr=%08lX ssr_s1=%08lX scfgr1=%08lX sier=%08lX nvic=%u ms_since_alf=%lu pulses=%u limbo=%u\n",
+    Serial.printf("  slave: ssr=%08lX ssr_s1=%08lX scfgr1=%08lX sier=%08lX nvic=%u ms_since_alf=%lu pulses=%u limbo=%u stop_ok=%u\n",
                   (unsigned long)e.ssr, (unsigned long)e.ssr_s1, (unsigned long)e.scfgr1,
-                  (unsigned long)e.sier, e.nvic_en, (unsigned long)e.ms_since_alf, e.pulses, e.limbo);
+                  (unsigned long)e.sier, e.nvic_en, (unsigned long)e.ms_since_alf, e.pulses, e.limbo, e.stop_ok);
   }
   Serial.printf("midi tx ring: merged=%lu promoted=%lu dropped=%lu\n",
                 midi_tx.merged, midi_tx.promoted, midi_tx.dropped);

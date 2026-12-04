@@ -56,6 +56,34 @@ uint8_t ReleaseSda(Pins &p) {
   return n;
 }
 
+// A STOP that is verified, not assumed (bench 2026-12-03, 259e-byte4-fault.md):
+// after the release pulses the next clock can be a receiver's ACK slot, or a
+// sender's next 0 bit. That device pulls SDA low on the falling edge and holds
+// it through SCL high, so releasing SDA forms no STOP and every module stays
+// mid-frame. So: try the STOP, read SDA with SCL high, and if a device still
+// holds it, give it one more clock and try again. Each attempt only moves SDA
+// while SCL is low, or releases it while SCL is high, so it can never make a
+// START. clocks = SCL pulses beyond the STOP attempts themselves.
+static constexpr uint8_t kMaxClearClocks = 18;   // two bytes plus ACKs
+struct ClearResult { bool stop; uint8_t clocks; };
+
+template <typename Pins>
+ClearResult ClearToStop(Pins &p) {
+  ClearResult r{false, ReleaseSda(p)};
+  for (;;) {
+    GenerateStop(p);
+    if (p.read_sda()) { r.stop = true; return r; }   // SDA rose with SCL high
+    if (r.clocks >= kMaxClearClocks) return r;
+    ++r.clocks;   // the attempt's SCL high clocked the device; next fall ends its bit
+  }
+}
+
+// After an arbitration loss, keep bus MIDI off for 1.5 s: a 259e that just
+// mis-parsed a cut frame as a command (slot exchange, flash write) ignores the
+// bus for about a second, and anything sent meanwhile lands in a stale ring.
+static constexpr uint32_t kAlfPauseMs = 1500;
+inline uint32_t AlfPauseMs(uint32_t &seed);
+
 inline bool GapOk(uint32_t now_us, uint32_t last_stop_us) {
   return last_stop_us == 0 || uint32_t(now_us - last_stop_us) >= kStopGapUs;
 }
@@ -79,6 +107,8 @@ inline uint32_t Backoff(uint32_t &state) {
   state = x;
   return kBackoffMinMs + x % kBackoffSpanMs;
 }
+
+inline uint32_t AlfPauseMs(uint32_t &seed) { return kAlfPauseMs + Backoff(seed); }
 
 }  // namespace BusRelease
 #endif  // BUS_RELEASE_H_

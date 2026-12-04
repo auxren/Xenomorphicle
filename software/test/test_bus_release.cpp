@@ -13,14 +13,19 @@ struct Wire {
   bool scl = true, sda = true;
   bool slave_holds_sda = false;
   int slave_release_after = 0;      // SCL rising edges until the slave lets go
-  int starts = 0, stops = 0, rising = 0;
+  int hold_from_fall = -1, hold_until_fall = -1;  // a device driving SDA low
+                                    // from SCL fall #from until fall #until
+                                    // (an ACK bit, or data bits of a sender)
+  int starts = 0, stops = 0, rising = 0, falls = 0;
   std::vector<char> log;            // 'c'/'C' scl low/high, 'd'/'D' sda low/high
-  bool line_sda() const { return sda && !slave_holds_sda; }
+  bool dev_holds() const { return falls >= hold_from_fall && falls < hold_until_fall; }
+  bool line_sda() const { return sda && !slave_holds_sda && !dev_holds(); }
   void scl_(bool h) {
     if (h && !scl) {
       ++rising;
       if (slave_holds_sda && rising >= slave_release_after) slave_holds_sda = false;
     }
+    if (!h && scl) ++falls;           // devices change SDA only while SCL is low
     scl = h; log.push_back(h ? 'C' : 'c');
   }
   void sda_(bool h) {
@@ -116,7 +121,76 @@ static void test_window() {
   CHECK(!w.Active(10 + 0x80000000u));           // far future: expired, not "negative"
 }
 
+// The 2026-12-03 flaw: after the release pulses, the first clock of the old
+// STOP sequence is a receiver's ACK slot. It pulls SDA low on that falling
+// edge and holds it through SCL high, so "SDA high" never forms a STOP.
+static void test_old_stop_fails_on_ack_slot() {
+  Wire w; Pins p{w};
+  w.hold_from_fall = 1; w.hold_until_fall = 2;   // ACK on the next clock
+  GenerateStop(p);
+  CHECK(w.stops == 0);                           // the bug, pinned
+}
+
+static void test_clear_to_stop_through_ack() {
+  Wire w; Pins p{w};
+  w.hold_from_fall = 1; w.hold_until_fall = 2;
+  const ClearResult r = ClearToStop(p);
+  CHECK(r.stop);
+  CHECK(w.stops == 1 && w.starts == 0);
+  CHECK(r.clocks == 1);                          // one extra clock for the ACK
+  CHECK(w.scl && w.line_sda());
+}
+
+static void test_clear_to_stop_through_data_bits() {
+  // a device driving 0 bits for three more clocks (the bench "pulses=3")
+  Wire w; Pins p{w};
+  w.hold_from_fall = 1; w.hold_until_fall = 4;
+  const ClearResult r = ClearToStop(p);
+  CHECK(r.stop && w.stops == 1 && w.starts == 0);
+  CHECK(r.clocks == 3);
+}
+
+static void test_clear_to_stop_held_sda_then_ack() {
+  // SDA already low (mid-byte), released after 3 pulses, then the ACK slot
+  Wire w; Pins p{w};
+  w.slave_holds_sda = true; w.slave_release_after = 3;
+  w.hold_from_fall = 4; w.hold_until_fall = 5;
+  const ClearResult r = ClearToStop(p);
+  CHECK(r.stop && w.stops == 1 && w.starts == 0);
+  CHECK(r.clocks == 4);
+}
+
+static void test_clear_to_stop_clean_bus() {
+  Wire w; Pins p{w};
+  const ClearResult r = ClearToStop(p);
+  CHECK(r.stop && r.clocks == 0 && w.stops == 1 && w.starts == 0);
+}
+
+static void test_clear_to_stop_gives_up() {
+  Wire w; Pins p{w};
+  w.slave_holds_sda = true; w.slave_release_after = 1000;
+  const ClearResult r = ClearToStop(p);
+  CHECK(!r.stop);
+  CHECK(r.clocks <= kMaxClearClocks);
+  CHECK(w.starts == 0);
+}
+
+static void test_alf_pause() {
+  uint32_t seed = 7;
+  for (int i = 0; i < 200; ++i) {
+    const uint32_t ms = AlfPauseMs(seed);
+    CHECK(ms >= kAlfPauseMs && ms < kAlfPauseMs + kBackoffMinMs + kBackoffSpanMs);
+  }
+}
+
 int main() {
+  test_old_stop_fails_on_ack_slot();
+  test_clear_to_stop_through_ack();
+  test_clear_to_stop_through_data_bits();
+  test_clear_to_stop_held_sda_then_ack();
+  test_clear_to_stop_clean_bus();
+  test_clear_to_stop_gives_up();
+  test_alf_pause();
   test_window();
   test_stop_is_a_real_stop();
   test_release_does_nothing_on_free_sda();
