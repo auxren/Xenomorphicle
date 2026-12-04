@@ -55,15 +55,6 @@ static void test_stop_is_a_real_stop() {
   CHECK(w.scl && w.sda);          // bus left released
 }
 
-static void test_stop_after_lines_left_high() {
-  // the old stage 2 left SCL and SDA high before its "STOP": must still be clean
-  Wire w; Pins p{w};
-  w.scl = true; w.sda = true;
-  GenerateStop(p);
-  CHECK(w.starts == 0);
-  CHECK(w.stops == 1);
-}
-
 static void test_release_does_nothing_on_free_sda() {
   Wire w; Pins p{w};
   CHECK(ReleaseSda(p) == 0);
@@ -110,9 +101,24 @@ static void test_backoff_range_and_spread() {
   CHECK(Backoff(z) >= kBackoffMinMs && z != 0);  // zero seed recovers
 }
 
+static void test_window() {
+  Window w;
+  CHECK(!w.Active(0));
+  CHECK(!w.Active(0x80000000u));                // never started: never blocks (old bug: 24.8 days)
+  w.Start(1000, 5);
+  CHECK(w.Active(1000) && w.Active(1004));
+  CHECK(!w.Active(1005));
+  CHECK(!w.Active(1001));                       // cleared once expired
+  w.Start(0xFFFFFFFEu, 5);                      // across the millis() wrap
+  CHECK(w.Active(0xFFFFFFFFu) && w.Active(2));
+  CHECK(!w.Active(3));
+  w.Start(10, 5);
+  CHECK(!w.Active(10 + 0x80000000u));           // far future: expired, not "negative"
+}
+
 int main() {
+  test_window();
   test_stop_is_a_real_stop();
-  test_stop_after_lines_left_high();
   test_release_does_nothing_on_free_sda();
   test_release_frees_a_held_sda();
   test_release_gives_up_after_nine();

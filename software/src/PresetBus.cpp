@@ -79,7 +79,8 @@ static EtxStats etx_stats;
 // ALF whose winner sent no STOP within kAlfWaitUs; bus_stuck_check() then
 // uses a 50 ms no-activity threshold instead of 3 s.
 static volatile uint32_t last_stop_us = 0;
-static uint32_t backoff_until_ms = 0;
+static BusRelease::Window backoff;
+static volatile bool card_serving = false;  // declared here: etx() reads it
 static uint32_t backoff_seed = 0;
 static bool alf_limbo = false;
 static uint32_t alf_clean = 0, alf_limbo_n = 0;
@@ -106,12 +107,23 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
         // The winner normally finishes in ~1 ms (a 272e frame). Wait for its
         // STOP, bounded; never touch the pads here -- a long WPM transfer
         // may have won, and cutting it corrupts a backup.
-        const uint32_t w0 = micros();
-        while ((LPI2C1_MSR & LPI2C_MSR_BBF) && micros() - w0 < BusRelease::kAlfWaitUs) {}
-        if (LPI2C1_MSR & LPI2C_MSR_BBF) { alf_limbo = true; ++alf_limbo_n; }
-        else { ++alf_clean; last_stop_us = micros() | 1; }
+        // Bounded on the cycle counter, not micros(): micros() stalls if a
+        // future caller ever runs this with interrupts masked.
+        const uint32_t c0 = ARM_DWT_CYCCNT;
+        const uint32_t cmax = (F_CPU_ACTUAL / 1000000u) * BusRelease::kAlfWaitUs;
+        while ((LPI2C1_MSR & LPI2C_MSR_BBF) && ARM_DWT_CYCCNT - c0 < cmax) {}
+        if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
+          ++alf_clean;
+          last_stop_us = micros() | 1;
+        } else if ((e.alf_ssr & LPI2C_SSR_SBF) && !card_serving) {
+          // Our GC-only slave is inside the winner's transfer, so the winner
+          // is a general-call frame (a 272e frame, ~1 ms), never a 0x50
+          // card transfer our slave cannot see: safe to recover fast.
+          alf_limbo = true;
+          ++alf_limbo_n;
+        }
         if (!backoff_seed) backoff_seed = micros() ^ (LPI2C1_SSR << 7) ^ 0xA5A5u;
-        backoff_until_ms = millis() + BusRelease::Backoff(backoff_seed);
+        backoff.Start(millis(), BusRelease::Backoff(backoff_seed));
       } else {
         e.tmo++;
       }
@@ -153,7 +165,6 @@ static void push_event(uint16_t ev) {
 // into the BusCard emulator instead of the general-call event ring. With
 // card_serving false the ISR behaves byte-identically to the GC-only build:
 // SASR is never read and no BusCard entry point is reachable.
-static volatile bool card_serving = false;
 // 7-bit address currently served (SAMR ADDR1), meaningful only while
 // card_serving: 0x50 for ordinary/manual card serving, or 0x51 when
 // MasterBackup()/MasterRestore() claimed the alternate candidate because a
@@ -1546,8 +1557,11 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
       void wait_us(uint32_t us) { delayMicroseconds(us); }
       bool read_sda() { return digitalRead(18); }
     } pins;
-    digitalWrite(18, HIGH);
-    digitalWrite(19, HIGH);
+    // Latch both outputs HIGH (released) BEFORE pinMode makes them outputs:
+    // the latch powers up 0, and digitalWrite on a non-output pin only sets
+    // the pull, so pinMode alone would pull SDA low with SCL high = START.
+    // Same order as Wire's force_clock() (WireIMXRT.cpp).
+    GPIO6_DR_SET = CORE_PIN18_BITMASK | CORE_PIN19_BITMASK;
     pinMode(18, OUTPUT_OPENDRAIN);
     pinMode(19, OUTPUT_OPENDRAIN);
     ev.pulses = BusRelease::ReleaseSda(pins);
@@ -1601,8 +1615,12 @@ static inline void bus_stuck_check() {
   const bool slave_active = (isr_now != seen_isr);
   seen_isr = isr_now;
   const uint32_t xfer = Bus200eLastTransferMs();
-  if (slave_active || now - last_rx_ms < 3000
-      || (xfer && now - xfer < 5000)) {
+  // Post-ALF limbo (the winner was a general-call frame our slave is inside,
+  // see etx): the RX and transfer holdoffs would only re-arm on the
+  // collision's own frame, so only ISR activity counts as "busy". The first
+  // pass sees the collision's ISR traffic, the next (50 ms on) recovers.
+  if (slave_active || (!alf_limbo && (now - last_rx_ms < 3000
+      || (xfer && now - xfer < 5000)))) {
     bbf_since_ms = now;  // busy, not stuck
     return;
   }
@@ -1869,7 +1887,7 @@ FLASHMEM static bool tx_gate_open() {
       && now - last_bbf_ms < FOREIGN_XFER_GAP_MS)
     return false;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) return false;
-  if (int32_t(now - backoff_until_ms) < 0) return false;
+  if (backoff.Active(now)) return false;
   if (!BusRelease::GapOk(micros(), last_stop_us)) return false;
   return true;
 }
@@ -2084,9 +2102,9 @@ FLASHMEM void DebugDump() {
                 (unsigned long)etx_stats.alf_msr, (unsigned long)etx_stats.alf_ssr,
                 (unsigned long)etx_stats.alf_clear_last, (unsigned long)etx_stats.alf_clear_max,
                 etx_stats.alf_ms ? 1u : 0u);
-  Serial.printf("collide: alf_clean=%lu alf_limbo=%lu backoff_until=%lu\n",
+  Serial.printf("collide: alf_clean=%lu alf_limbo=%lu backoff_len=%lu\n",
                 (unsigned long)alf_clean, (unsigned long)alf_limbo_n,
-                (unsigned long)backoff_until_ms);
+                (unsigned long)backoff.len);
   Serial.printf("slave now: ssr=%08lX scfgr1=%08lX sier=%08lX nvic=%u\n",
                 (unsigned long)LPI2C1_SSR, (unsigned long)LPI2C1_SCFGR1,
                 (unsigned long)LPI2C1_SIER, NVIC_IS_ENABLED(IRQ_LPI2C1) ? 1u : 0u);

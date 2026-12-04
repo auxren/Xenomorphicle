@@ -60,6 +60,18 @@ inline bool GapOk(uint32_t now_us, uint32_t last_stop_us) {
   return last_stop_us == 0 || uint32_t(now_us - last_stop_us) >= kStopGapUs;
 }
 
+// A backoff window that survives millis() wrap: active while fewer than len
+// ms have passed since t0, then it clears itself (len = 0 = none).
+struct Window {
+  uint32_t t0 = 0, len = 0;
+  void Start(uint32_t now, uint32_t ms) { t0 = now; len = ms; }
+  bool Active(uint32_t now) {
+    if (len && uint32_t(now - t0) < len) return true;
+    len = 0;
+    return false;
+  }
+};
+
 // xorshift32; state must be nonzero (0 is replaced).
 inline uint32_t Backoff(uint32_t &state) {
   uint32_t x = state ? state : 0x9E3779B9u;
