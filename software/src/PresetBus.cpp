@@ -25,6 +25,7 @@
 #include "apps/CalRunActive.h"
 #include "CalReplyRing.h"
 #include "BusRelease.h"
+#include "BusCapCore.h"
 
 extern volatile uint32_t loop_counter;  // Main.cpp (global scope)
 
@@ -141,15 +142,58 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
   return r;
 }
 
-// Pad levels for pins 18 (SDA) / 19 (SCL) WITHOUT touching the mux: Teensy's
-// Wire sets the pad mux to ALT3|SION (WireIMXRT.cpp mux_val = 3 | 0x10), so
-// the pad input path is forced on while LPI2C owns the pins, and the fast-GPIO
-// alias GPIO6_PSR (pins 18/19 = GPIO6 bits 17/16 per core_pins.h) reads the
-// pad state. No register is written. Valid whenever Wire has configured the
-// pads (entry, after stage 1, after stage 3); not during stage 2 where
-// pinMode() owns the mux.
-static inline uint8_t pad_sda() { return (GPIO6_PSR >> 17) & 1; }
-static inline uint8_t pad_scl() { return (GPIO6_PSR >> 16) & 1; }
+// Pad levels for pins 18 (SDA) / 19 (SCL) by a one-shot ADC1 conversion.
+// GPIO6_PSR cannot be used: Wire muxes the pads ALT3|SION, yet PSR reads 0 on
+// an idle bus while LPI2C owns them (bench 2026-12-03/04). The ADC input is
+// wired to the pad independent of the mux, so this touches NO pad register:
+// no pinMode, and not analogRead() either, which clears the pad keeper (PKE)
+// of the pin it reads. Only ADC1 is used: SDA = pin 18 = AD_B1_01 = ADC
+// channel 6, SCL = pin 19 = AD_B1_00 = channel 5.
+// Setup is the core's own (analog_init at boot calibrated ADC1: 10 bit,
+// 4x averaging, async clock); this only makes sure the clock gate is on and
+// writes HC0 (software trigger, no interrupt) to start a conversion. The wait
+// is bounded; worst case at that setup is about 4 x 37 ADC clocks, 10-15 us.
+// While a capture owns the ADCs, BusCap::NewestSample() supplies the reading.
+// Valid at any time, including stage 2 of bus_stuck_recover() (the pads are
+// GPIO outputs/inputs there, the ADC still sees them).
+static uint32_t pad_adc_timeouts = 0;
+
+// Returns the code, and the conversion width in *bits; false on timeout.
+static bool pad_adc_read(uint8_t line, uint16_t* code, uint8_t* bits) {
+  if (BusCap::Running()) {
+    uint16_t c;
+    if (BusCap::NewestSample(line, &c)) {
+      *code = c;
+      *bits = 12;
+      return true;
+    }
+  }
+  if (!(CCM_CCGR1 & CCM_CCGR1_ADC1(CCM_CCGR_ON))) {
+    CCM_CCGR1 |= CCM_CCGR1_ADC1(CCM_CCGR_ON);
+  }
+  const uint8_t ch = line ? 5 : 6;  // 0 = SDA, 1 = SCL
+  const uint32_t t0 = ARM_DWT_CYCCNT;
+  const uint32_t limit = (F_CPU_ACTUAL / 1000000u) * 60u;  // 60 us
+  ADC1_HC0 = ch;  // starts the conversion, clears COCO0
+  while (!(ADC1_HS & ADC_HS_COCO0)) {
+    if (ARM_DWT_CYCCNT - t0 > limit) {
+      ++pad_adc_timeouts;
+      return false;
+    }
+  }
+  *code = (uint16_t)ADC1_R0;  // reading R0 clears COCO0
+  const uint32_t mode = (ADC1_CFG >> 2) & 3u;
+  *bits = mode == 0 ? 8 : mode == 1 ? 10 : 12;
+  return true;
+}
+// A timeout reads as 1 (idle bus); it is counted and shown on the b line.
+static inline uint8_t pad_read_bit(uint8_t line) {
+  uint16_t c;
+  uint8_t bits;
+  return pad_adc_read(line, &c, &bits) ? BusCap::PadBit(c, bits) : 1;
+}
+static inline uint8_t pad_sda() { return pad_read_bit(0); }
+static inline uint8_t pad_scl() { return pad_read_bit(1); }
 
 static void push_event(uint16_t ev) {
   const uint16_t depth = uint16_t(uint8_t(ring_w - ring_r));
@@ -2095,8 +2139,17 @@ FLASHMEM void DebugDump() {
                 stats.ring_hw, kRingSize, stats.midi_rx_hw, kMidiRingRx,
                 stats.midi_tx_hw, kMidiRingTx, stats.bus_stuck,
                 stats.bus_recovered);
-  Serial.printf("pads now: scl/sda=%u/%u msr=%08lX (idle bus should read 1/1)\n",
-                pad_scl(), pad_sda(), (unsigned long)LPI2C1_MSR);
+  {
+    uint16_t c_scl = 0, c_sda = 0;
+    uint8_t b_scl = 12, b_sda = 12;
+    const bool ok_scl = pad_adc_read(1, &c_scl, &b_scl);
+    const bool ok_sda = pad_adc_read(0, &c_sda, &b_sda);
+    Serial.printf("pads now: scl/sda=%u/%u (%u/%u mV, adc code %u/%u, %u-bit%s) msr=%08lX tmo=%lu (idle bus should read 1/1, about 3300 mV)\n",
+                  ok_scl ? BusCap::PadBit(c_scl, b_scl) : 1, ok_sda ? BusCap::PadBit(c_sda, b_sda) : 1,
+                  BusCap::CodeToMv(c_scl, b_scl), BusCap::CodeToMv(c_sda, b_sda),
+                  c_scl, c_sda, b_sda, (ok_scl && ok_sda) ? "" : ", TIMEOUT",
+                  (unsigned long)LPI2C1_MSR, (unsigned long)pad_adc_timeouts);
+  }
   // The 2026-12-03 bench read 0/0 above on a working idle bus, so print every
   // candidate source raw until one is proven: fast GPIO6 and slow GPIO1 PSR
   // (bits 17 SDA / 16 SCL), the GPR26 routing word, and both pads' mux words
