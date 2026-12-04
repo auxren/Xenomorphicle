@@ -1,0 +1,61 @@
+=== selftest ===
+build: Dec  3 2026 19:46:19 git=1153e431 image=852992 etext=0004CD48
+uptime=5378s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796332599 s = 21:16:39 on day 20790 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 79112 bytes never touched (of ~81888 free; 0 = guard hit)
+loop rate ~261594 Hz
+core delta5ms=84 (expect ~83)
+heap free: 249724 bytes (RAM2)  holes=3 hole_free=492 largest_run=250168
+audio i16 pool: 0 now / 8 max   cpu: 5.1% now / 5.3% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 380KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=1  stuck=0/1
+captain: poll_gap_max=0us echoes=0 dumps=0
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 5 of 11 rows FAIL (xrun=7 missed=4089 loop_max=5805us; 'T' for detail)
+=== selftest done ===
+
+=== t
+=== selftest ===
+build: Dec  3 2026 19:46:19 git=1153e431 image=852992 etext=0004CD48
+uptime=5381s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796332603 s = 21:16:43 on day 20790 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 79112 bytes never touched (of ~81888 free; 0 = guard hit)
+loop rate ~252889 Hz
+core delta5ms=83 (expect ~83)
+heap free: 249724 bytes (RAM2)  holes=3 hole_free=492 largest_run=250168
+audio i16 pool: 0 now / 8 max   cpu: 4.9% now / 5.3% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 380KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=1  stuck=0/1
+captain: poll_gap_max=0us echoes=0 dumps=0
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 5 of 11 rows FAIL (xrun=7 missed=5100 loop_max=5805us; 'T' for detail)
+=== selftest done ===
+
+=== q5E
+query: type 2 hex digits for the module address to identify
+query: asking module 5E who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 5E answered (hex: FF)
+
+=== q5C
+query: type 2 hex digits for the module address to identify
+query: asking module 5C who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 5C answered (hex: FF)
+
+=== q28
+query: type 2 hex digits for the module address to identify
+query: asking module 28 who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 28 answered (hex: FF)
+

@@ -1,0 +1,8 @@
+21:21:04 b1 t=71s stuck=1 txdrop=0 framedrop=1 limbo0=0 | collide: alf_clean=0 alf_limbo=1 backoff_len=0 | alf: alf=1 tmo=0 last msr=02000801 ssr=03005004 clear_ms las | etx: ok=17 nack=25 alf_to=1 fef=0 other=0 bbf_at_entry=0 max
+21:22:21 b2 t=148s stuck=2 txdrop=0 framedrop=2 limbo0=0 | collide: alf_clean=0 alf_limbo=2 backoff_len=0 | alf: alf=2 tmo=0 last msr=02000801 ssr=03005004 clear_ms las | etx: ok=32 nack=41 alf_to=2 fef=0 other=0 bbf_at_entry=0 max
+21:23:32 b3 t=219s stuck=2 txdrop=0 framedrop=2 limbo0=0 | collide: alf_clean=0 alf_limbo=2 backoff_len=0 | alf: alf=2 tmo=0 last msr=02000801 ssr=03005004 clear_ms las | etx: ok=44 nack=55 alf_to=2 fef=0 other=0 bbf_at_entry=0 max
+21:24:49 b4 t=296s stuck=3 txdrop=0 framedrop=3 limbo0=0 | collide: alf_clean=0 alf_limbo=3 backoff_len=0 | alf: alf=3 tmo=0 last msr=02000801 ssr=03005004 clear_ms las | etx: ok=67 nack=70 alf_to=3 fef=0 other=0 bbf_at_entry=0 max
+21:25:42 bfinal t=349s stuck=3 txdrop=0 framedrop=3 limbo0=0 | collide: alf_clean=0 alf_limbo=3 backoff_len=0 | alf: alf=3 tmo=0 last msr=02000801 ssr=03005004 clear_ms las | etx: ok=76 nack=81 alf_to=3 fef=0 other=0 bbf_at_entry=0 max
+5E DID NOT ANSWER
+
+[exited with code 0]
