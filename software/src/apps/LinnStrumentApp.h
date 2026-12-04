@@ -94,6 +94,12 @@ private:
   bool host_up_[2] = {false, false};
   bool dev_up_ = false;
   bool discard_stale_ = false;
+  // True from boot and after every Suspend until the Resume that follows. A
+  // RESUME that arrives while the app is already running is the config handback
+  // (AppBase::DispatchConfigHandback, sent to an open app after a preset save,
+  // a clock-routing write ...): this app keeps no file in the shared map, so it
+  // has nothing to take back and must not drop its held notes.
+  bool suspended_ = true;
 
   // Set from the UI/event thread, acted on in Controller().
   volatile bool silence_ = true;      // AllNotesOff + outputs low next tick
@@ -226,6 +232,8 @@ FLASHMEM void AppLinnStrument::Start() {
 }
 
 FLASHMEM void AppLinnStrument::Resume() {
+  if (!suspended_) return;   // handback while running: keep notes and engine
+  suspended_ = false;
   ForceScaling();
   // Stale messages from before the suspend must not replay. Producer is Loop()
   // (this thread), so masking is enough against the ISR consumer. What is
@@ -251,6 +259,7 @@ FLASHMEM void AppLinnStrument::Suspend() {
   // A run in progress is abandoned: its output and the counter go back.
   if (tune_.active()) { tune_.Close(); ForceScaling(); }
   tune_running_ = tune_busy_ = false;
+  suspended_ = true;
   __disable_irq();
   engine_.ReleaseVoices();
   from_linn_.Reset();
