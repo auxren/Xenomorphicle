@@ -15,3 +15,6 @@ high and releases after exactly one recovery clock (early ACK: it counted one cl
 Conclusions: not the 251e, 272e or 259e; not data volume or MIDI content (the failing bit is in the
 command byte, before the MIDI bytes; sparse frames fail at the same per-frame rate). Remaining bus
 members: 227e, 267e, 257e, Studio H CSR. midi_tx in `b` is the TX ring high-water mark, not a count.
+| 227e out (iso227/) | 40 Xeno note frames, bus otherwise idle | 1 / 40 | 323 mV |
+
+The WPM was never on the bus (Oren; `b` wpm=absent). Remaining: 267e, 257e, Studio H CSR.
