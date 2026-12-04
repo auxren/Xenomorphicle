@@ -15,3 +15,12 @@ Qp byte-identical before, after the flash and at release (00-before, 01-after-fl
   save keeps a held Linn note.
 - t at release: xrun=28, loop_max 217 ms (morning 10 / 68 ms): not attributed; needs an
   armed-only soak.
+
+## q<addr> references (second box)
+
+q5E, q5C, q28 with the capture armed (q*-dump/decoded). q5E/q5C are general-call frames, so every
+module ACKs together (3-13 mV, same as the GC aggregate); q28 went to 0x50 and was NACKed. No
+single-module low level was obtained, and no module replied within the 1 ms record. [inferred] The
+~300 mV holder fits a 3.3 V device behind its own FET shifter (the Xeno itself reads 166 mV) better
+than a 5 V C8051 pulling directly: the 251e (AVR32) is the first candidate. Needs a capture of one
+module transmitting alone.

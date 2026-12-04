@@ -1,0 +1,8 @@
+>>> ~o
+BUSCAP,DISCARD,slot=0,cause=OWNTX,age_ms=6116 (discarded; ~d first to read it)
+BUSCAP,ARMED,OWNTX,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,dma_ch=3
+>>> q5C
+query: type 2 hex digits for the module address to identify
+query: asking module 5C who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 5C answered (hex: FF)
