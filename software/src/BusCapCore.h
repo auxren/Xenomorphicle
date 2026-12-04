@@ -242,10 +242,10 @@ inline void Dump(const Record& r, const uint8_t* packed, SinkFn sink, void* ctx)
 }
 
 // ---- console prefix -------------------------------------------------------------
-// '^' then one letter (a o t x s d p). Any other byte after the prefix cancels
-// and is swallowed, so a stray '^' never turns the next byte into a command;
+// '~' then one letter (a o t x s d p). Any other byte after the prefix cancels
+// and is swallowed, so a stray '~' never turns the next byte into a command;
 // a prefix left alone for 3 s expires.
-constexpr char kConsolePrefix = '^';
+constexpr char kConsolePrefix = '~';
 class ConsolePrefix {
  public:
   enum : int { kNone = 0, kEaten = 1 };   // else: the command letter

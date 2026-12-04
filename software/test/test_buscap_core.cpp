@@ -244,26 +244,26 @@ int main() {
     CHECK(out.find("tx=000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F ") != std::string::npos);
   }
 
-  // console prefix: '^' then one letter; anything else cancels and is swallowed
+  // console prefix: '~' then one letter; anything else cancels and is swallowed
   {
     ConsolePrefix c;
     CHECK(c.Feed('a', 0) == ConsolePrefix::kNone);          // a bare letter is not ours
-    CHECK(c.Feed('^', 10) == ConsolePrefix::kEaten);
+    CHECK(c.Feed('~', 10) == ConsolePrefix::kEaten);
     CHECK(c.Pending());
     CHECK(c.Feed('a', 20) == 'a');
     CHECK(!c.Pending());
     CHECK(c.Feed('a', 30) == ConsolePrefix::kNone);
     const char* all = "aotxsdp";
     for (const char* k = all; *k; ++k) {
-      CHECK(c.Feed('^', 100) == ConsolePrefix::kEaten);
+      CHECK(c.Feed('~', 100) == ConsolePrefix::kEaten);
       CHECK(c.Feed(*k, 101) == *k);
     }
-    CHECK(c.Feed('^', 200) == ConsolePrefix::kEaten);
+    CHECK(c.Feed('~', 200) == ConsolePrefix::kEaten);
     CHECK(c.Feed('C', 201) == ConsolePrefix::kEaten);       // not a capture letter: swallowed, never run
     CHECK(c.Feed('C', 202) == ConsolePrefix::kNone);
-    CHECK(c.Feed('^', 1000) == ConsolePrefix::kEaten);
+    CHECK(c.Feed('~', 1000) == ConsolePrefix::kEaten);
     CHECK(c.Feed('a', 1000 + 3001) == ConsolePrefix::kNone); // the prefix expired after 3 s
-    CHECK(c.Feed('^', 0xFFFFFFF0u) == ConsolePrefix::kEaten);
+    CHECK(c.Feed('~', 0xFFFFFFF0u) == ConsolePrefix::kEaten);
     CHECK(c.Feed('t', 5) == 't');                            // across the millis() wrap
   }
   printf("%d checks, %d failed\n", checks, fails);
