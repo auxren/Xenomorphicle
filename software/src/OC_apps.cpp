@@ -265,13 +265,43 @@ void BuildGlobalSettingsValues() {
   }
 #endif
 
-  // Oscillator Tune: per-output autotune table plus its scale
+}
+#endif // __IMXRT1062__
+
+#ifdef __IMXRT1062__
+// Oscillator Tune table and scale. Hardware state (it describes the
+// oscillator patched right now), not preset state: written only by the
+// GLOBALS.CFG save, read only at boot. Preset capture/recall never touch it.
+FLASHMEM
+static void SaveTuneTablesToConfig() {
   for (size_t ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
     const auto &t = global_settings.autotune_calibration_data.channels[ch];
     TuneStore::Words w = TuneStore::Pack(t.valid, autotune_scale[ch], t.calibrated_octaves);
     PhzConfig::setValue(AUTOCAL_KEY | (0xff - ch), w.meta);
     for (size_t k = 0; k < 3; ++k)
       PhzConfig::setValue(AUTOCAL_KEY | (ch << 4) | k, w.pts[k]);
+  }
+}
+
+FLASHMEM
+static void RestoreTuneTablesFromConfig() {
+  // Oscillator Tune tables. Absent or unreadable keys leave the channel
+  // Reset with scale 0; nothing else (calibration, input curves) is touched.
+  for (size_t ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
+    auto &t = global_settings.autotune_calibration_data.channels[ch];
+    t.Reset();
+    autotune_scale[ch] = 0;
+    TuneStore::Words w = {0, {0, 0, 0}};
+    bool have = PhzConfig::getValue(AUTOCAL_KEY | (0xff - ch), w.meta);
+    for (size_t k = 0; have && k < 3; ++k)
+      have = PhzConfig::getValue(AUTOCAL_KEY | (ch << 4) | k, w.pts[k]);
+    uint16_t pts[TuneStore::kPoints];
+    bool valid = false;
+    uint8_t scale = 0;
+    if (have && TuneStore::Unpack(w, &valid, &scale, pts) && valid) {
+      t.CopyFrom(pts);
+      autotune_scale[ch] = scale;
+    }
   }
 }
 #endif // __IMXRT1062__
@@ -285,6 +315,7 @@ static void SaveGlobalSettings() {
   PhzConfig::load_config(); // use default config file
 
   BuildGlobalSettingsValues();
+  SaveTuneTablesToConfig();
 
   // export user scales as Scala files alongside the config
   if (SDcard_Ready) {
@@ -572,25 +603,6 @@ void RestoreGlobalSettingsFromConfig(uint8_t scala_loaded_mask) {
       uint16_t ids[OC::AppFolders::kMaxApps];
       const size_t n = RosterIds(ids);
       OC::AppFolders::ApplyStored(app_folders, w0, w1, have_stamp, stamp, ids, n);
-    }
-  }
-
-  // Oscillator Tune tables. Absent or unreadable keys leave the channel
-  // Reset with scale 0; nothing else (calibration, input curves) is touched.
-  for (size_t ch = 0; ch < DAC_CHANNEL_COUNT; ++ch) {
-    auto &t = global_settings.autotune_calibration_data.channels[ch];
-    t.Reset();
-    autotune_scale[ch] = 0;
-    TuneStore::Words w = {0, {0, 0, 0}};
-    bool have = PhzConfig::getValue(AUTOCAL_KEY | (0xff - ch), w.meta);
-    for (size_t k = 0; have && k < 3; ++k)
-      have = PhzConfig::getValue(AUTOCAL_KEY | (ch << 4) | k, w.pts[k]);
-    uint16_t pts[TuneStore::kPoints];
-    bool valid = false;
-    uint8_t scale = 0;
-    if (have && TuneStore::Unpack(w, &valid, &scale, pts) && valid) {
-      t.CopyFrom(pts);
-      autotune_scale[ch] = scale;
     }
   }
 
@@ -928,6 +940,7 @@ bool AppSwitcher::Init(bool reset_settings) {
 
     if (global_settings.valid) {
       RestoreGlobalSettingsFromConfig(scala_loaded_mask);
+      RestoreTuneTablesFromConfig();
     }
 
 
