@@ -85,6 +85,16 @@ int main() {
     check(has(cap, "set_tune_optout(\n            OC::TuneOptoutFromPitchBits(pitch_bits, DAC_CHANNEL_COUNT))"),
           "Captain sets the opt-out mask from the live map in Controller");
   }
+  // References autotuner works on a scratch table; the hardware table is only
+  // written on a clean completion, never at run start
+  {
+    const std::string ref = slurp("../src/apps/References.h");
+    check(has(ref, "autotune_scratch_.CopyFrom(calibration_data_);"), "autotuner starts from the scratch copy");
+    check(!has(ref, "autotune_calibration_data_->CopyFrom"), "run start does not overwrite the hardware table");
+    check(!has(ref, "autotune_calibration_data_->set_calibration_point"), "points go to the scratch table");
+    check(has(ref, "if (!auto_error_ && autotune_scratch_.valid) {") &&
+          has(ref, "*autotune_calibration_data_ = autotune_scratch_;"), "commit only on a clean complete run");
+  }
   // References runs its measurement uncorrected
   check(has(slurp("../src/apps/References.h"), "set_tune_optout(optout)"),
         "References opts the output being autotuned out");
