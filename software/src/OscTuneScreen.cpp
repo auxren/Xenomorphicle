@@ -136,6 +136,7 @@ FLASHMEM void OscTuneScreen::Commit() {
   EndRun();
   // Saved now: a runtime app switch reloads the globals and would drop it.
   OC::SaveGlobalSettingsNow();
+  Report(OscTuneGlue::RunEnd::DONE, phys_);
 }
 
 FLASHMEM void OscTuneScreen::Clear() {
@@ -144,11 +145,14 @@ FLASHMEM void OscTuneScreen::Clear() {
   OC::global_settings.autotune_calibration_data.channels[phys].Reset();
   OC::autotune_scale[phys] = 0;
   OC::SaveGlobalSettingsNow();
+  Report(OscTuneGlue::RunEnd::CLEARED, phys);
 }
 
 FLASHMEM void OscTuneScreen::Close() {
-  if (view_ == View::RUNNING) run_.Abort();
+  const bool was_running = view_ == View::RUNNING;
+  if (was_running) run_.Abort();
   EndRun();
+  if (was_running) Report(OscTuneGlue::RunEnd::ABORTED, phys_);
   confirm_clear_ = false;
   view_ = View::CLOSED;
 }
@@ -177,6 +181,7 @@ FLASHMEM void OscTuneScreen::Loop(uint32_t now_ms) {
     case OscTune::Phase::IDLE:
       EndRun();  // nothing stored
       view_ = View::RESULT;
+      Report(OscTuneGlue::RunEnd::FAILED, phys_);
       break;
     default:
       // A reading can move the run on by more than one point, or leave the code
@@ -210,6 +215,7 @@ FLASHMEM void OscTuneScreen::HandleButton(const UI::Event &event) {
       run_.Abort();
       EndRun();
       view_ = View::RESULT;
+      Report(OscTuneGlue::RunEnd::ABORTED, phys_);
       break;
     case View::RESULT:
       if (l) { Close(); return; }

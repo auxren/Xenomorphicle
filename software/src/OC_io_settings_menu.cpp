@@ -92,8 +92,19 @@ void IOSettingsMenu::Update()
 // physical channel is k. Tune then writes the very table the Tuning row above
 // reads (autotune_calibration_data.channels[k]). The 1.2 V/oct default is the
 // Buchla scale; the screen lets the user change it.
+FLASHMEM void IOSettingsMenu::OnTuneEnd(void *self, OscTuneGlue::RunEnd end, int phys)
+{
+  IOSettingsMenu *m = static_cast<IOSettingsMenu *>(self);
+  const OscTuneGlue::TuningChange c = OscTuneGlue::TuningAfter(end);
+  if (!c.apply || !m->io_settings_ || phys < 0 || phys >= DAC_CHANNEL_COUNT) return;
+  // Like any edit made in this menu: the app's setting, saved with the app's
+  // data (preset save, app switch). The Tune screen already saved GLOBALS.
+  m->io_settings_->apply_value(IOSettings::channel_setting(IO_SETTING_A_TUNING, phys), c.value);
+}
+
 FLASHMEM void IOSettingsMenu::OpenTune()
 {
+  tune_.SetEndHook(&IOSettingsMenu::OnTuneEnd, this);
   int label = selected_channel_;
   for (int l = 0; l < DAC_CHANNEL_COUNT; ++l) {
     if (CalRoutinePorts::PanelOutPhys(l) == selected_channel_) {
