@@ -1,0 +1,79 @@
+== block 1: cause=ALF rate=1000000 Hz trig=3095 n=4096 bits=10 ==
+our frame: 00 08 00 22 0F 88 00 3C 00 00
+note: frame still open at the end of the record
+    -510.0 us  START (ours)
+    -510.0 us  SDA low 4.0 us  START hold: master (START); median 152 mV; nearest 'xeno SDA low (our data)' (-14 mV)
+    -506.0 us  SDA low 10.0 us  byte 0 bit 0: master data; median 168 mV; nearest 'xeno SDA low (our data)' (+2 mV)
+    -496.0 us  SDA low 10.0 us  byte 0 bit 1: master data; median 163 mV; nearest 'xeno SDA low (our data)' (-3 mV)
+    -486.0 us  SDA low 10.0 us  byte 0 bit 2: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -476.0 us  SDA low 10.0 us  byte 0 bit 3: master data; median 169 mV; nearest 'xeno SDA low (our data)' (+3 mV)
+    -466.0 us  SDA low 11.0 us  byte 0 bit 4: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -455.0 us  SDA low 10.0 us  byte 0 bit 5: master data; median 163 mV; nearest 'xeno SDA low (our data)' (-3 mV)
+    -445.0 us  SDA low 10.0 us  byte 0 bit 6: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -435.0 us  SDA low 10.0 us  byte 0 bit 7: master data; median 131 mV; nearest 'xeno SDA low (our data)' (-35 mV)
+    -425.0 us  SCL stretch: low 11.0 us (6.0 us over 5); median 284 mV; nearest 'xeno SCL low' (+19 mV)
+    -425.0 us  SDA low 16.0 us  byte 0 bit 8 (ACK slot): receiver ACK; median 24 mV; nearest 'C8051 receivers ACK (GC, all modules)' (+18 mV)
+    -414.0 us  byte 0 = 0x00 ACK   (addr 0x00 W)
+    -409.0 us  SDA low 10.0 us  byte 1 bit 0: master data; median 171 mV; nearest 'xeno SDA low (our data)' (+5 mV)
+    -399.0 us  SDA low 11.0 us  byte 1 bit 1: master data; median 171 mV; nearest 'xeno SDA low (our data)' (+5 mV)
+    -388.0 us  SDA low 10.0 us  byte 1 bit 2: master data; median 168 mV; nearest 'xeno SDA low (our data)' (+2 mV)
+    -378.0 us  SDA low 10.0 us  byte 1 bit 3: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -356.0 us  SDA low 8.0 us  byte 1 bit 5: master data; median 169 mV; nearest 'xeno SDA low (our data)' (+3 mV)
+    -348.0 us  SDA low 10.0 us  byte 1 bit 6: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -338.0 us  SDA low 11.0 us  byte 1 bit 7: master data; median 84 mV; nearest 'C8051 receivers ACK (GC, all modules)' (+78 mV)
+    -327.0 us  SCL stretch: low 13.0 us (8.0 us over 5); median 277 mV; nearest 'xeno SCL low' (+12 mV)
+    -327.0 us  SDA low 18.0 us  byte 1 bit 8 (ACK slot): receiver ACK; median 19 mV; nearest 'C8051 receivers ACK (GC, all modules)' (+13 mV)
+    -314.0 us  byte 1 = 0x08 ACK
+    -309.0 us  SCL stretch: low 10.0 us (5.0 us over 5); median 105 mV; nearest 'xeno SDA low (our data)' (-61 mV)
+    -309.0 us  SDA low 15.0 us  byte 2 bit 0: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -294.0 us  SDA low 10.0 us  byte 2 bit 1: master data; median 161 mV; nearest 'xeno SDA low (our data)' (-5 mV)
+    -284.0 us  SDA low 10.0 us  byte 2 bit 2: master data; median 163 mV; nearest 'xeno SDA low (our data)' (-3 mV)
+    -274.0 us  SDA low 11.0 us  byte 2 bit 3: master data; median 168 mV; nearest 'xeno SDA low (our data)' (+2 mV)
+    -263.0 us  SDA low 10.0 us  byte 2 bit 4: master data; median 166 mV; nearest 'xeno SDA low (our data)' (+0 mV)
+    -253.0 us  SDA low 10.0 us  byte 2 bit 5: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -243.0 us  SDA low 10.0 us  byte 2 bit 6: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -233.0 us  SDA low 10.0 us  byte 2 bit 7: master data; median 87 mV; nearest 'xeno SDA low (our data)' (-79 mV)
+    -223.0 us  SCL stretch: low 12.0 us (7.0 us over 5); median 268 mV; nearest 'xeno SCL low' (+3 mV)
+    -223.0 us  SDA low 17.0 us  byte 2 bit 8 (ACK slot): receiver ACK; median 19 mV; nearest 'C8051 receivers ACK (GC, all modules)' (+13 mV)
+    -211.0 us  byte 2 = 0x00 ACK
+    -206.0 us  SCL stretch: low 24.0 us (19.0 us over 5); median 282 mV; nearest 'xeno SCL low' (+17 mV)
+    -206.0 us  SDA low 28.0 us  byte 3 bit 0: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+    -178.0 us  SDA low 11.0 us  byte 3 bit 1: master data; median 168 mV; nearest 'xeno SDA low (our data)' (+2 mV)
+    -155.0 us  SDA low 8.0 us  byte 3 bit 3: master data; median 158 mV; nearest 'xeno SDA low (our data)' (-8 mV)
+    -147.0 us  SDA low 10.0 us  byte 3 bit 4: master data; median 166 mV; nearest 'xeno SDA low (our data)' (+0 mV)
+    -137.0 us  SDA low 10.0 us  byte 3 bit 5: master data; median 161 mV; nearest 'xeno SDA low (our data)' (-5 mV)
+    -127.0 us  SDA low 3.0 us  byte 3 bit 6: other driver; median 152 mV; nearest 'xeno SDA low (our data)' (-14 mV)
+    -116.0 us  SDA low 10.0 us  byte 3 bit 7: master data; median 90 mV; nearest 'xeno SDA low (our data)' (-76 mV)
+    -106.0 us  SCL stretch: low 12.0 us (7.0 us over 5); median 277 mV; nearest 'xeno SCL low' (+12 mV)
+    -106.0 us  SDA low 17.0 us  byte 3 bit 8 (ACK slot): receiver ACK; median 16 mV; nearest 'C8051 receivers ACK (GC, all modules)' (+10 mV)
+     -94.0 us  byte 3 = 0x22 ACK
+     -89.0 us  SCL stretch: low 13.0 us (8.0 us over 5); median 268 mV; nearest 'xeno SCL low' (+3 mV)
+     -89.0 us  SDA low 18.0 us  byte 4 bit 0: master data; median 165 mV; nearest 'xeno SDA low (our data)' (-1 mV)
+     -71.0 us  SDA low 10.0 us  byte 4 bit 1: master data; median 161 mV; nearest 'xeno SDA low (our data)' (-5 mV)
+     -61.0 us  SDA low 10.0 us  byte 4 bit 2: master data; median 168 mV; nearest 'xeno SDA low (our data)' (+2 mV)
+     -51.0 us  SDA low 10.0 us  byte 4 bit 3: master data; median 171 mV; nearest 'xeno SDA low (our data)' (+5 mV)
+     -41.0 us  SDA low 3.0 us  byte 4 bit 4: other driver; median 168 mV; nearest 'xeno SDA low (our data)' (+2 mV)
+     -10.0 us  SDA held low by other driver from frame bit 43 for 1011.0 us (we sent 1); median 313 mV; nearest 'xeno SCL low' (+48 mV)
+     -10.0 us  SDA low 1011.0 us  byte 4 bit 7: other driver; median 313 mV; nearest 'xeno SCL low' (+48 mV)
+      -5.0 us  FIRST MISMATCH at frame bit 43 (byte 4 bit 7): we sent 1, wire is 0 (another driver holds SDA low)
+      -5.0 us  byte 4 partial: bits 00001110
+      +0.0 us  TRIGGER (ALF)
+      +0.0 us  at trigger: our frame, frame bit 43 (byte 4 bit 7)
+-- summary --
+ALF bit index: frame bit 43 = byte 4 bit 7 at -5.0 us (we sent 1, wire 0)
+at trigger: frame bit 43 (byte 4 bit 7)
+hold: -10.0..+1001.0 us (1011.0 us) 313 mV; nearest 'xeno SCL low' (+48 mV)
+
+== block 2: cause=RECOVER rate=1000000 Hz trig=301 n=2304 bits=10 ==
+    -301.0 us  record start: SDA=0 SCL=1 (323 / 3284 mV)
+    -301.0 us  SDA low 333.0 us; median 310 mV; nearest 'xeno SCL low' (+45 mV)
+      +0.0 us  TRIGGER (RECOVER)
+     +25.0 us  clock 1: SCL rises, SDA reads 0
+     +59.0 us  clock 2: SCL rises, SDA reads 1
+     +70.0 us  SDA low 12.0 us; median 89 mV; nearest 'xeno SDA low (our data)' (-77 mV)
+     +82.0 us  STOP
+   +2002.0 us  record end: SDA=1 SCL=1 (3274 / 3294 mV)
+-- summary --
+recovery: 2 clocks, SDA read at each: 01
+recovery: STOP at +82.0 us
+recovery: final SDA=1 SCL=1 (3274 / 3294 mV)

@@ -32,3 +32,8 @@ The one ALF caught in isocsr/ is the q28 (A0) check during module power-up, not 
 
 CSR remote enable does not matter (the earlier clean 0/40 with remote off was chance, p about 1/3).
 Sparse totals: CSR plugged in 15/560 (2.7 percent); CSR unplugged 0/160 (chance about 1 in 80).
+| CSR out, run 2 (csrout2/) | 200 frames, 1.5 s | 0 / 200 | - |
+| CSR out (bulk-csrout/) | 2,500 frames, 0.25 s | 0 / 2,500 | - |
+| CSR in (bulk-csrin/) | 2,500 frames, 0.25 s | 50 / 2,500 | 310-316 mV |
+
+Conclusion: the Studio H CSR. See CSR-early-ACK-report.md.
