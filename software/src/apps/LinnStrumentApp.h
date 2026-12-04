@@ -802,7 +802,7 @@ FLASHMEM void AppLinnStrument::DrawHelp() const {
   Chrome("HELP", nullptr);
   static const char* const lines[5] = {
     "iPad app: route", "Virtual LinnStrument", "-> Xenomorpher", "(MidiFire/AUM)",
-    "Bend: own out (H)"
+    "Mono: bend on out H"
   };
   for (uint8_t i = 0; i < 5; ++i) {
     graphics.setPrintPos(2, 13 + 8 * i);
