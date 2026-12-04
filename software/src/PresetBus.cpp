@@ -96,6 +96,17 @@ static uint32_t alf_clean = 0, alf_limbo_n = 0;
 static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0, uint8_t addr7 = 0) {
   EtxStats &e = etx_stats;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;
+  // Wire.endTransmission() waits for an idle bus first (wait_idle, up to
+  // 16 ms). When a capture is armed, wait here the same way, so that the
+  // recorded start of our frame (and the OWNTX trigger) is the moment the
+  // transmit really starts, not the moment a queued frame is first requested.
+  // Same exit conditions as wait_idle: BBF clear or MBF set; on the 16 ms
+  // bound Wire's own path (force_clock) runs as before. Disarmed: nothing.
+  if (BusCap::Armed()) {
+    const uint32_t w0 = millis();
+    while ((LPI2C1_MSR & (LPI2C_MSR_BBF | LPI2C_MSR_MBF)) == LPI2C_MSR_BBF && millis() - w0 <= 16) {
+    }
+  }
   BusCap::TxStart(addr7, f, n);
   BusCap::Trigger(BusCap::kCauseOwnTx);
   const uint32_t t0 = micros();
@@ -163,7 +174,8 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0, uint8_t addr7 = 0)
 // Setup is the core's own (analog_init at boot calibrated ADC1: 10 bit,
 // 4x averaging, async clock); this only makes sure the clock gate is on and
 // writes HC0 (software trigger, no interrupt) to start a conversion. The wait
-// is bounded; worst case at that setup is about 4 x 37 ADC clocks, 10-15 us.
+// is bounded; typical at that setup is 4 x 44 ADC clocks at about 10 MHz, 18-25 us
+// (review figure); a slow ADACK could approach the 60 us bound.
 // While a capture owns the ADCs, BusCap::NewestSample() supplies the reading.
 // Valid at any time, including stage 2 of bus_stuck_recover() (the pads are
 // GPIO outputs/inputs there, the ADC still sees them).

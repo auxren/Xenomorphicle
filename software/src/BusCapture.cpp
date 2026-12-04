@@ -398,6 +398,13 @@ FLASHMEM const char* PhaseName() {
 
 FLASHMEM bool ArmFor(Arm a) {
   if (g_phase != kIdle) Release();
+  // Acquire() clears both slots: say what a new arm throws away (~d first).
+  for (uint8_t s = 0; s < kSlots; ++s) {
+    if (rec[s].filled) {
+      Serial.printf("BUSCAP,DISCARD,slot=%u,cause=%s,age_ms=%lu (discarded; ~d first to read it)\n",
+                    s, CauseName(rec[s].cause), (unsigned long)(millis() - rec[s].t_ms));
+    }
+  }
   const char* why = Acquire();
   if (why) {
     Serial.printf("BUSCAP,ERR,%s\n", why);

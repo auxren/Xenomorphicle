@@ -44,6 +44,8 @@ inline void Poll() {
 inline void Trigger(Cause c) {
   if (__builtin_expect(g_phase == kRunning, 0)) TriggerSlow(c);
 }
+// True while the ring runs and a trigger or tx record is possible.
+inline bool Armed() { return g_phase == kRunning; }
 // Our master transmit is about to start: address, then the payload (may be null).
 inline void TxStart(uint8_t addr7, const uint8_t* f, uint8_t n) {
   if (__builtin_expect(g_phase == kRunning, 0)) TxStartSlow(addr7, f, n);
@@ -59,6 +61,7 @@ void Console(char c);
 
 #else
 
+inline bool Armed() { return false; }
 inline void Poll() {}
 inline void Trigger(Cause) {}
 inline void TxStart(uint8_t, const uint8_t*, uint8_t) {}
