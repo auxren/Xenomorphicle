@@ -431,9 +431,24 @@ FLASHMEM void BuildAppData(AppData &out) {
   APPS_SERIAL_PRINTLN("App settings used: %u/%u", out.used, EEPROM_APPDATA_BINARY_SIZE);
 }
 
-// For code outside this file that changes global state it must not lose
-// (OscTuneScreen: the autotune tables and their scale).
-FLASHMEM void SaveGlobalSettingsNow() { SaveGlobalSettings(); }
+// For code outside this file that changes global state it must not lose at
+// run time (OscTuneScreen, Cal Routine's save, the References autotuner: the
+// autotune tables and their scale). Loop context only.
+//
+// SaveGlobalSettings() leaves PhzConfig's one in-RAM map holding GLOBALS.CFG.
+// A live app may own that map (Quadrants keeps its bank there and saves it with
+// save_config(bank_filename); Captain keeps CAPTAIN.DAT), so hand it back the
+// way every other runtime GLOBALS writer does. CONFIG_RELOAD, not
+// DispatchConfigHandback(): that sends an open app RESUME, which closes the I/O
+// menu (and the Tune screen it hosts) and drops held voices. CONFIG_RELOAD only
+// re-owns the map; apps that keep no file in it ignore it.
+FLASHMEM void SaveGlobalSettingsNow() {
+  SaveGlobalSettings();
+#ifdef __IMXRT1062__
+  if (app_switcher.current_app())
+    app_switcher.current_app()->DispatchAppEvent(APP_EVENT_CONFIG_RELOAD);
+#endif
+}
 
 FLASHMEM void SaveAppData() {
   SaveGlobalSettings(); // yeah, why not
