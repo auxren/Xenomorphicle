@@ -97,11 +97,9 @@ FLASHMEM void IOSettingsMenu::OnTuneEnd(void *self, OscTuneGlue::RunEnd end, int
   IOSettingsMenu *m = static_cast<IOSettingsMenu *>(self);
   const OscTuneGlue::TuningChange c = OscTuneGlue::TuningAfter(end);
   if (!c.apply || !m->io_settings_ || phys < 0 || phys >= DAC_CHANNEL_COUNT) return;
-  // The app's setting; the Tune screen already saved GLOBALS.
+  // Like any edit made in this menu: the app's setting, saved with the app's
+  // data (preset save, app switch). The Tune screen already saved GLOBALS.
   m->io_settings_->apply_value(IOSettings::channel_setting(IO_SETTING_A_TUNING, phys), c.value);
-  // And written now, so a power cut right after a tune keeps it. CONFIG_RELOAD
-  // handback only: the menu stays open and held notes stay.
-  SaveAppDataNow();
 }
 
 FLASHMEM void IOSettingsMenu::OpenTune()

@@ -450,18 +450,6 @@ FLASHMEM void SaveGlobalSettingsNow() {
 #endif
 }
 
-// SaveAppData() for runtime callers that must keep the app running (the I/O
-// menu persisting a Tuning edit after a Tune run): same CONFIG_RELOAD handback
-// as SaveGlobalSettingsNow, not RESUME, so the menu stays open and no note
-// drops. Loop context only.
-FLASHMEM void SaveAppDataNow() {
-  SaveAppData();
-#ifdef __IMXRT1062__
-  if (app_switcher.current_app())
-    app_switcher.current_app()->DispatchAppEvent(APP_EVENT_CONFIG_RELOAD);
-#endif
-}
-
 FLASHMEM void SaveAppData() {
   SaveGlobalSettings(); // yeah, why not
   BuildAppData(app_data);

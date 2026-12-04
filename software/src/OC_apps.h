@@ -42,9 +42,6 @@ void draw_save_message(uint8_t c);
 void SaveAppData();
 // Writes the global settings (GLOBALS.CFG, with the autotune tables) now.
 void SaveGlobalSettingsNow();
-// SaveAppData() followed by the CONFIG_RELOAD handback (no RESUME): for edits
-// made while the app and its menu stay open.
-void SaveAppDataNow();
 
 static inline void save_app_data() { SaveAppData(); }
 
