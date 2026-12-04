@@ -1,0 +1,7 @@
+272e (0x5E) identity, 2026-12-03, after case power cycle (G-busstuck2 step 3)
+- Remote held: fresh 0x13 frame seen in b as QRY_REPLY arg=7 mod=5E card=33 off=2E31
+  (bytes '3' '1' '.', i.e. version starts "31.").
+- 200e app module list (Oren read the panel): 31.0C1.
+  The fresh frame's "31." prefix agrees; the full string comes from the per-address cache.
+- 31.0C1: key code 23 is NOT a hard halt in this image (272e-halt-paths.md).
+  Watchdog still off; unbounded FM-tuner wait 0x6F94-0x6FBF still present.

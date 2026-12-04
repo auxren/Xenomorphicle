@@ -1,0 +1,1 @@
+2026-12-03 17:51:18  Oren (via arbiter): 272e LEDs LIT, FROZEN, panel dead, before power cycle.

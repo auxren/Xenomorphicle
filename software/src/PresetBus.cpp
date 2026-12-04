@@ -62,6 +62,13 @@ struct EtxStats {
   uint32_t last_tx_ms;                     // last call (any address)
   uint8_t  last_b[4];                      // first 4 bytes of the frame passed (0 if none given)
   uint8_t  last_err;
+  // H4 (own slave stretching SCL after a lost arbitration): split code 4 by
+  // the MSR left behind (Wire's ALF path leaves ALF set) and snapshot both
+  // engines at that moment.
+  uint32_t alf, tmo;                       // code 4 with ALF set / without (PINLOW or 50 ms timeout)
+  uint32_t alf_ms;                         // last ALF return (0 = none pending)
+  uint32_t alf_msr, alf_ssr;               // MSR/SSR right after the last ALF return
+  uint32_t alf_clear_last, alf_clear_max;  // ms from an ALF return until BBF read clear
 };
 static EtxStats etx_stats;
 
@@ -75,7 +82,19 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
   switch (r) {
     case 0: e.ok++; break;
     case 2: e.nack++; break;
-    case 4: e.alf_to++; break;
+    case 4: {
+      e.alf_to++;
+      const uint32_t msr = LPI2C1_MSR;
+      if (msr & LPI2C_MSR_ALF) {
+        e.alf++;
+        e.alf_ms = millis() ? millis() : 1;
+        e.alf_msr = msr;
+        e.alf_ssr = LPI2C1_SSR;
+      } else {
+        e.tmo++;
+      }
+      break;
+    }
     case 5: e.fef++; break;
     default: e.other++; break;
   }
@@ -1443,6 +1462,10 @@ struct StuckEv {
   uint8_t  in_scl, in_sda, s1_scl, s1_sda, s3_scl, s3_sda;
   uint8_t  end;          // 1 = ended at stage 1, 3 = stage 3, 0 = still stuck
   uint8_t  b[4];
+  // H4: slave engine at the stuck moment and after stage 1 (master-only
+  // reset). SSR RDF(bit1)/SBF(bit24) set with RXSTALL = our slave holds SCL.
+  uint32_t ssr, scfgr1, sier, ssr_s1, ms_since_alf;
+  uint8_t  nvic_en;      // LPI2C1 IRQ enabled in the NVIC
 };
 static StuckEv stuck_ev[8];
 static uint32_t stuck_ev_n = 0;
@@ -1460,6 +1483,11 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
   memcpy(ev.b, etx_stats.last_b, 4);
   ev.lastrx_ms = last_rx_ms;
   ev.isr = stats.isr_count;
+  ev.ssr = LPI2C1_SSR;
+  ev.scfgr1 = LPI2C1_SCFGR1;
+  ev.sier = LPI2C1_SIER;
+  ev.nvic_en = NVIC_IS_ENABLED(IRQ_LPI2C1) ? 1 : 0;
+  ev.ms_since_alf = etx_stats.alf_ms ? ev.t_ms - etx_stats.alf_ms : 0;
   Serial.printf("PresetBus: bus stuck (BBF 3s, no RX) - recovering [held=%lu msr=%08lX scl/sda=%u/%u lasttx@%lu lastrx@%lu isr=%lu]\n",
                 (unsigned long)ev.held_ms, (unsigned long)ev.msr, ev.in_scl, ev.in_sda,
                 (unsigned long)ev.lasttx_ms, (unsigned long)ev.lastrx_ms, (unsigned long)ev.isr);
@@ -1470,6 +1498,7 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
   delayMicroseconds(200);
   ev.s1_scl = pad_scl();
   ev.s1_sda = pad_sda();
+  ev.ssr_s1 = LPI2C1_SSR;
   if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
     ev.end = 1;
     stats.bus_recovered++;
@@ -1518,6 +1547,12 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
 static inline void bus_stuck_check() {
   if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
     bbf_since_ms = 0;
+    if (etx_stats.alf_ms) {  // first idle read after an ALF return
+      const uint32_t d = millis() - etx_stats.alf_ms;
+      etx_stats.alf_clear_last = d;
+      if (d > etx_stats.alf_clear_max) etx_stats.alf_clear_max = d;
+      etx_stats.alf_ms = 0;
+    }
     return;
   }
   const uint32_t now = millis();
@@ -2012,6 +2047,14 @@ FLASHMEM void DebugDump() {
                 (unsigned long)etx_stats.alf_to, (unsigned long)etx_stats.fef,
                 (unsigned long)etx_stats.other, (unsigned long)etx_stats.bbf_at_entry,
                 (unsigned long)etx_stats.max_us);
+  Serial.printf("alf: alf=%lu tmo=%lu last msr=%08lX ssr=%08lX clear_ms last=%lu max=%lu pending=%u\n",
+                (unsigned long)etx_stats.alf, (unsigned long)etx_stats.tmo,
+                (unsigned long)etx_stats.alf_msr, (unsigned long)etx_stats.alf_ssr,
+                (unsigned long)etx_stats.alf_clear_last, (unsigned long)etx_stats.alf_clear_max,
+                etx_stats.alf_ms ? 1u : 0u);
+  Serial.printf("slave now: ssr=%08lX scfgr1=%08lX sier=%08lX nvic=%u\n",
+                (unsigned long)LPI2C1_SSR, (unsigned long)LPI2C1_SCFGR1,
+                (unsigned long)LPI2C1_SIER, NVIC_IS_ENABLED(IRQ_LPI2C1) ? 1u : 0u);
   for (uint32_t i = (stuck_ev_n > 8 ? stuck_ev_n - 8 : 0); i < stuck_ev_n; ++i) {
     const StuckEv &e = stuck_ev[i & 7];
     Serial.printf("stuckev: t=%lu held_ms=%lu msr=%08lX scl/sda in=%u/%u s1=%u/%u s3=%u/%u end=%u lasttx@%lu [%02X %02X %02X %02X] lastrx@%lu isr=%lu\n",
@@ -2020,6 +2063,9 @@ FLASHMEM void DebugDump() {
                   (unsigned long)e.lasttx_ms,
                   e.b[0], e.b[1], e.b[2], e.b[3],
                   (unsigned long)e.lastrx_ms, (unsigned long)e.isr);
+    Serial.printf("  slave: ssr=%08lX ssr_s1=%08lX scfgr1=%08lX sier=%08lX nvic=%u ms_since_alf=%lu\n",
+                  (unsigned long)e.ssr, (unsigned long)e.ssr_s1, (unsigned long)e.scfgr1,
+                  (unsigned long)e.sier, e.nvic_en, (unsigned long)e.ms_since_alf);
   }
   Serial.printf("midi tx ring: merged=%lu promoted=%lu dropped=%lu\n",
                 midi_tx.merged, midi_tx.promoted, midi_tx.dropped);

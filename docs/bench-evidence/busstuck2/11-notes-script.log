@@ -1,0 +1,24 @@
+hold MIDI 24: out A should read 0.000 V, gate B high
+hold MIDI 36: out A should read 1.200 V, gate B high
+hold MIDI 48: out A should read 2.400 V, gate B high
+released: gate B low
+hold MIDI 24: out A should read 0.000 V, gate B high
+hold MIDI 36: out A should read 1.200 V, gate B high
+hold MIDI 48: out A should read 2.400 V, gate B high
+released: gate B low
+finger ch2 note 48
+finger ch3 note 52
+finger ch4 note 55
+finger ch5 note 59
+finger ch6 note 62
+release ch2 note 48
+release ch3 note 52
+release ch4 note 55
+release ch5 note 59
+last finger released by velocity-0 note-on
+C2 held; bending up over 3 s
+back to centre
+hold MIDI 24: out A should read 0.000 V, gate B high
+hold MIDI 36: out A should read 1.200 V, gate B high
+hold MIDI 48: out A should read 2.400 V, gate B high
+released: gate B low

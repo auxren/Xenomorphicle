@@ -1,0 +1,80 @@
+=== selftest ===
+build: Dec  3 2026 16:49:15 git=9189edda image=852992 etext=0004CD38
+uptime=521s  reset_cause(SRC_SRSR@boot)=00000001 gpr5=00000000
+rtc: 1796326957 s = 19:42:37 on day 20790 since 1970-01-01
+watchdog: armed (128s, fed from loop)
+stack: 79360 bytes never touched (of ~82112 free; 0 = guard hit)
+loop rate ~161548 Hz
+core delta5ms=83 (expect ~83)
+heap free: 247436 bytes (RAM2)  holes=4 hole_free=640 largest_run=247644
+audio i16 pool: 0 now / 8 max   cpu: 5.1% now / 5.4% max
+audio f32 pool: 4 now / 9 max
+tweighty: acquired=0 ready=0 meter=0
+littlefs: 380KB/4096KB used
+fs write-verify: PASS
+CRASH.LOG present: 4948 bytes (crashes recorded)
+bus rings hw: ev=11 midi_rx=0 midi_tx=43  stuck=0/4
+captain: poll_gap_max=0us echoes=0 dumps=0
+adc capture: realigns=0 (restarts after a data overrun, or 'X'; 0 is normal)
+rt budget: 5 of 11 rows FAIL (xrun=5 missed=3068 loop_max=121270us; 'T' for detail)
+=== selftest done ===
+
+=== q5E
+query: type 2 hex digits for the module address to identify
+query: asking module 5E who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 5E answered (hex: FF)
+
+=== q5C
+query: type 2 hex digits for the module address to identify
+query: asking module 5C who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 5C answered (hex: FF)
+
+=== q28
+query: type 2 hex digits for the module address to identify
+query: asking module 28 who it is
+  MasterQuery() returned 0 (0=accepted; the reply prints itself when it arrives)
+PresetBus: module 28 answered (hex: FF)
+
+=== b
+--- PresetBus ---
+fwcard: armed=0 serving=0 used=0 size=65536 ptr_bytes=2
+boot timeline ms: setup entered 335, after Wire.begin 335, after early card 336, after Serial.begin 2387
+fwcard timing: Init at +335 ms, serving from +0 ms, first module read at +0 ms
+loop rate ~164270 Hz
+core_ticks=8836366 delta5ms=83 display_en=1 app_isr=1 app_loop=1
+enabled=1 remote=1 module_addr=3C verbose=0
+wpm=absent owner_0x50=none dialect=v1/long (long=8 short=0) probes=102
+bcast: tx=0 drop=0 queued=0
+isr=757 starts=85 stops=85 bytes=672 ring_ovf=0 rsf_glitches=0
+diag: core middle hook +297 ms, late hook +323 ms
+diag: first slave isr at +8000 ms; addresses seen (sasr@ms):
+hw: ring=11/256 midi_rx=0/32 midi_tx=43/128 | stuck=4 recovered=0
+pads now: scl/sda=0/0 msr=00000701 (idle bus should read 1/1)
+pads raw: gpio6_psr=341C3000 gpio1_psr=341C3000 gpr26=FFFFFFFF mux_sda=00000013 mux_scl=00000013
+etx: ok=73 nack=102 alf_to=4 fef=0 other=0 bbf_at_entry=0 max_us=12881
+stuckev: t=343797 held_ms=3000 msr=02000801 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@337797 [08 00 22 0F] lastrx@337797 isr=149
+stuckev: t=349808 held_ms=3000 msr=02000801 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@343808 [08 00 22 0F] lastrx@343808 isr=183
+stuckev: t=355841 held_ms=3000 msr=02000801 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@349841 [08 00 22 0F] lastrx@349841 isr=257
+stuckev: t=361964 held_ms=3000 msr=02000801 scl/sda in=0/0 s1=0/0 s3=0/0 end=0 lasttx@355964 [08 00 22 0F] lastrx@355964 isr=264
+midi tx ring: merged=0 promoted=0 dropped=0
+frames=81 dropped=4 query_tx=0 query_retry=0
+midi: rx=0 rx_ovf=0 tx=63 tx_drop=0 tx_merged=0
+cal replies: drops=0
+engine: last_slot=15 was_save=0 busy=0
+master: state=IDLE error=NONE mod=00 card_lo=00 restore=0 bytes=0 acked=0
+capture: verdict=EMPTY contig=0 extent=0 wire=0 data=0 bursts=0 rewrites=0 beyond=0 first_hole=0000
+query: state=DONE error=NONE mod=28 stray=0 ver="."
+decoded commands (12 total, newest first):
+  QRY_REPLY  arg=1 mod=28 card=FF off=0000
+  QRY_REPLY  arg=1 mod=5C card=FF off=0000
+  QRY_REPLY  arg=1 mod=5E card=FF off=0000
+  LOAD_ACK   arg=255 mod=5E card=00 off=0000
+  DROPPED    arg=6 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  DROPPED    arg=3 mod=00 card=00 off=0000
+  QRY_REPLY  arg=1 mod=5E card=FF off=0000
+  QRY_REPLY  arg=1 mod=28 card=FF off=0000
+
