@@ -1,0 +1,2 @@
+>>> ~o
+BUSCAP,ARMED,OWNTX,rate_hz=1000000,bits=10,adck_hz=37500000,conv_ns=868,dma_ch=3
