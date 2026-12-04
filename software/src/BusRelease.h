@@ -41,6 +41,20 @@ void GenerateStop(Pins &p) {
   p.sda(true);  p.wait_us(kHalfBitUs);
 }
 
+// Releases SCL and waits until it really reads high: a C8051 receiver holds
+// SCL low (clock stretching) while its SMBus interrupt is pending, which is
+// exactly the ACK slot recovery runs into. Bounded; false = still held low.
+static constexpr uint32_t kStretchMaxUs = 25000;
+template <typename Pins>
+bool RaiseScl(Pins &p) {
+  p.scl(true);
+  for (uint32_t us = 0; us < kStretchMaxUs; ++us) {
+    if (p.read_scl()) return true;
+    p.wait_us(1);
+  }
+  return false;
+}
+
 // Pulses SCL (SDA released) until a slave lets SDA go, at most 9 times. Only
 // for a bus whose SDA reads low; with SDA already high it does nothing, so no
 // receiver gets clocked a phantom bit. read_sda() returns the line level.
@@ -50,37 +64,50 @@ uint8_t ReleaseSda(Pins &p) {
   uint8_t n = 0;
   while (!p.read_sda() && n < 9) {
     p.scl(false); p.wait_us(kHalfBitUs);
-    p.scl(true);  p.wait_us(kHalfBitUs);
+    if (!RaiseScl(p)) break;
+    p.wait_us(kHalfBitUs);
     ++n;
   }
   return n;
 }
 
-// A STOP that is verified, not assumed (bench 2026-12-03, 259e-byte4-fault.md):
-// after the release pulses the next clock can be a receiver's ACK slot, or a
-// sender's next 0 bit. That device pulls SDA low on the falling edge and holds
-// it through SCL high, so releasing SDA forms no STOP and every module stays
-// mid-frame. So: try the STOP, read SDA with SCL high, and if a device still
-// holds it, give it one more clock and try again. Each attempt only moves SDA
-// while SCL is low, or releases it while SCL is high, so it can never make a
-// START. clocks = SCL pulses beyond the STOP attempts themselves.
+// A STOP that is verified, not assumed (bench 2026-12-03, 259e-byte4-fault.md,
+// review of c6036e99): after the release pulses the next clock can be a
+// receiver's ACK slot (or a sender's next 0 bit), and the receiver may also
+// stretch that clock. One attempt: SCL low, SDA low, SCL released and seen
+// HIGH, SDA released; the STOP is the first read with SCL high and SDA high.
+// That first read ends the attempt, so a START another master fires right
+// after our STOP is left alone. SDA is only pulled while SCL is low and only
+// released while SCL may be high, so no attempt can make a START. If a device
+// still holds SDA, the attempt's clock moved it on one bit: try again.
 static constexpr uint8_t kMaxClearClocks = 18;   // two bytes plus ACKs
+static constexpr uint32_t kSettleUs = 10;        // SDA rise through the shifter
 struct ClearResult { bool stop; uint8_t clocks; };
 
 template <typename Pins>
 ClearResult ClearToStop(Pins &p) {
   ClearResult r{false, ReleaseSda(p)};
   for (;;) {
-    GenerateStop(p);
-    if (p.read_sda()) { r.stop = true; return r; }   // SDA rose with SCL high
+    p.scl(false); p.wait_us(kHalfBitUs);
+    p.sda(false); p.wait_us(kHalfBitUs);
+    if (!RaiseScl(p)) { p.sda(true); return r; }  // clock held low: no STOP possible
+    p.wait_us(kHalfBitUs);
+    p.sda(true);
+    for (uint32_t us = 0; us <= kSettleUs; ++us) {
+      if (!p.read_scl()) break;                   // stretched again: not a STOP
+      if (p.read_sda()) { r.stop = true; return r; }
+      p.wait_us(1);
+    }
     if (r.clocks >= kMaxClearClocks) return r;
-    ++r.clocks;   // the attempt's SCL high clocked the device; next fall ends its bit
+    ++r.clocks;
   }
 }
 
 // After an arbitration loss, keep bus MIDI off for 1.5 s: a 259e that just
 // mis-parsed a cut frame as a command (slot exchange, flash write) ignores the
 // bus for about a second, and anything sent meanwhile lands in a stale ring.
+// Bus MIDI only: queries, broadcasts, the X+Y chord, Cal Routine and master
+// jobs keep the short Backoff() (their give-up budgets are 1-3 s).
 static constexpr uint32_t kAlfPauseMs = 1500;
 inline uint32_t AlfPauseMs(uint32_t &seed);
 

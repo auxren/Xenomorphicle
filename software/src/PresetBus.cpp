@@ -75,11 +75,13 @@ static EtxStats etx_stats;
 
 // Collision handling (BusRelease.h). last_stop_us: our own STOPs (etx) and
 // STOPs our slave sees (ISR); tx_gate_open() keeps kStopGapUs after it.
-// backoff: 1.5 s + 2-9 ms random after an arbitration loss. alf_limbo: an
+// backoff: 2-9 ms random after an arbitration loss (every gated sender);
+// midi_pause: 1.5 s on top for bus MIDI only. alf_limbo: an
 // ALF whose winner sent no STOP within kAlfWaitUs; bus_stuck_check() then
 // uses a 50 ms no-activity threshold instead of 3 s.
 static volatile uint32_t last_stop_us = 0;
 static BusRelease::Window backoff;
+static BusRelease::Window midi_pause;   // bus MIDI only: 1.5 s after an ALF
 static volatile bool card_serving = false;  // declared here: etx() reads it
 static uint32_t backoff_seed = 0;
 static volatile bool alf_limbo = false;  // ISR clears it on any STOP
@@ -123,7 +125,8 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
           ++alf_limbo_n;
         }
         if (!backoff_seed) backoff_seed = micros() ^ (LPI2C1_SSR << 7) ^ 0xA5A5u;
-        backoff.Start(millis(), BusRelease::AlfPauseMs(backoff_seed));
+        backoff.Start(millis(), BusRelease::Backoff(backoff_seed));
+        midi_pause.Start(millis(), BusRelease::AlfPauseMs(backoff_seed));
       } else {
         e.tmo++;
       }
@@ -1560,6 +1563,7 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
       void sda(bool h) { digitalWrite(18, h ? HIGH : LOW); }
       void wait_us(uint32_t us) { delayMicroseconds(us); }
       bool read_sda() { return digitalRead(18); }
+      bool read_scl() { return digitalRead(19); }   // valid: mux 5|SION
     } pins;
     // Latch both outputs HIGH (released) BEFORE pinMode makes them outputs:
     // the latch powers up 0, and digitalWrite on a non-output pin only sets
@@ -1571,6 +1575,7 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
     const BusRelease::ClearResult cr = BusRelease::ClearToStop(pins);
     ev.pulses = cr.clocks;
     ev.stop_ok = cr.stop ? 1 : 0;
+    if (cr.stop) last_stop_us = micros() | 1;   // the post-STOP gap covers it too
   }
 
   // stage 3: hand the pads back to LPI2C and rebuild both engines
@@ -1689,6 +1694,7 @@ FLASHMEM static void pump_midi_tx() {
     __enable_irq();
 
     if (!midi_tx.peek(v) || sent >= 4) return;
+    if (midi_pause.Active(millis())) return;   // 1.5 s after an ALF (BusRelease.h)
     if (!tx_gate_open()) return;
 
     // [08][00][22][0F][status|mask][00][d1][d2][00] -- 2WIRELESS long format

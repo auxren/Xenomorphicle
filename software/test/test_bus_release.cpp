@@ -17,23 +17,41 @@ struct Wire {
                                     // from SCL fall #from until fall #until
                                     // (an ACK bit, or data bits of a sender)
   int starts = 0, stops = 0, rising = 0, falls = 0;
+  // time and clock stretching: a receiver holding SCL low after a fall
+  uint32_t t = 0, stretch_until = 0;
+  int stretch_at_fall = -1; uint32_t stretch_us = 0;
+  // another master that STARTs this many us after a STOP (0 = none)
+  uint32_t other_start_after_stop_us = 0, last_stop_t = 0; bool other_holds = false;
+  bool line_scl() const { return scl && t >= stretch_until; }
+  void tick(uint32_t us) {
+    for (uint32_t i = 0; i < us; ++i) {
+      const bool before = line_sda(); const bool sclb = line_scl();
+      ++t;
+      if (other_start_after_stop_us && stops && !other_holds &&
+          t - last_stop_t >= other_start_after_stop_us) other_holds = true;
+      if (sclb && line_scl() && before && !line_sda()) ++starts;
+    }
+  }
   std::vector<char> log;            // 'c'/'C' scl low/high, 'd'/'D' sda low/high
   bool dev_holds() const { return falls >= hold_from_fall && falls < hold_until_fall; }
-  bool line_sda() const { return sda && !slave_holds_sda && !dev_holds(); }
+  bool line_sda() const { return sda && !slave_holds_sda && !dev_holds() && !other_holds; }
   void scl_(bool h) {
     if (h && !scl) {
       ++rising;
       if (slave_holds_sda && rising >= slave_release_after) slave_holds_sda = false;
     }
-    if (!h && scl) ++falls;           // devices change SDA only while SCL is low
+    if (!h && scl) {                  // devices change SDA only while SCL is low
+      ++falls;
+      if (falls == stretch_at_fall) stretch_until = t + stretch_us;
+    }
     scl = h; log.push_back(h ? 'C' : 'c');
   }
   void sda_(bool h) {
     const bool before = line_sda();
     sda = h;
     const bool after = line_sda();
-    if (scl && before && !after) ++starts;
-    if (scl && !before && after) ++stops;
+    if (line_scl() && before && !after) ++starts;
+    if (line_scl() && !before && after) { ++stops; last_stop_t = t; }
     log.push_back(h ? 'D' : 'd');
   }
 };
@@ -41,8 +59,9 @@ struct Pins {
   Wire &w;
   void scl(bool h) { w.scl_(h); }
   void sda(bool h) { w.sda_(h); }
-  void wait_us(uint32_t) {}
+  void wait_us(uint32_t us) { w.tick(us); }
   bool read_sda() { return w.line_sda(); }
+  bool read_scl() { return w.line_scl(); }
 };
 
 static int idx(const std::vector<char> &v, char c) {
@@ -183,7 +202,40 @@ static void test_alf_pause() {
   }
 }
 
+// Review c6036e99 (High): a C8051 receiver stretches SCL at the ACK slot.
+// The STOP must wait for SCL to really rise, or it releases SDA under a low
+// clock (no STOP) and still reports success.
+static void test_clear_to_stop_waits_out_stretch() {
+  Wire w; Pins p{w};
+  w.stretch_at_fall = 1; w.stretch_us = 40;      // ISR latency on the ACK clock
+  w.hold_from_fall = 1; w.hold_until_fall = 2;   // then it ACKs
+  const ClearResult r = ClearToStop(p);
+  CHECK(r.stop && w.stops == 1 && w.starts == 0);
+  CHECK(w.line_scl() && w.line_sda());
+}
+
+static void test_clear_to_stop_stretch_forever_fails() {
+  Wire w; Pins p{w};
+  w.stretch_at_fall = 1; w.stretch_us = 1000000;
+  const ClearResult r = ClearToStop(p);
+  CHECK(!r.stop);                                // never claims a STOP it can't see
+  CHECK(w.stops == 0 && w.starts == 0);
+}
+
+// Review c6036e99 (Medium): the 272e STARTs right after our STOP. The first
+// SDA-high with SCL high is the STOP; we must stop there and not cut it.
+static void test_clear_to_stop_leaves_a_fast_start_alone() {
+  Wire w; Pins p{w};
+  w.other_start_after_stop_us = 1;
+  const ClearResult r = ClearToStop(p);
+  CHECK(r.stop && r.clocks == 0);
+  CHECK(w.stops == 1);
+}
+
 int main() {
+  test_clear_to_stop_waits_out_stretch();
+  test_clear_to_stop_stretch_forever_fails();
+  test_clear_to_stop_leaves_a_fast_start_alone();
   test_old_stop_fails_on_ack_slot();
   test_clear_to_stop_through_ack();
   test_clear_to_stop_through_data_bits();
