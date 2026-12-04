@@ -169,12 +169,10 @@ void IOSettingsMenu::Draw() const
 
     case IO_SETTING_A_TUNING:
       if (OUTPUT_MODE_PITCH == output_desc.mode) {
-        if (autotune_available()) {
-          list_item.DrawDefault(value, attr);
-        } else {
-          // Perhaps also show if enabled, but not actually available?
-          list_item.DrawCustomValue(attr, "----");
-        }
+        // Read-only: "on everywhere". A valid Tune / autotune table corrects
+        // the output in every app until it is cleared; no setting to manage.
+        list_item.DrawCustomValue(attr,
+            io_settings_->autotune_data_enabled(selected_channel_) ? "Tuned" : "----");
       } else {
         list_item.DrawCustomValue(attr, "N/A");
       }
@@ -271,9 +269,7 @@ UiMode IOSettingsMenu::DispatchEvent(const UI::Event &event)
             toggle_editing = true;
         break;
         case IO_SETTING_A_TUNING:
-          if (OUTPUT_MODE_PITCH == io_config_.outputs[selected_channel_].mode &&
-              autotune_available())
-            toggle_editing = true;
+          // read-only status, nothing to edit
         break;
         case kRowTune:
           OpenTune();

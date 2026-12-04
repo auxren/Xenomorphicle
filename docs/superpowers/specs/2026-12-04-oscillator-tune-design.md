@@ -146,3 +146,23 @@ oscillator's audio goes into the Xeno's **IN L**.
 - Whether to keep FreqMeasure as a selectable alternative source.
 - The exact stability tolerance and number of gates per point.
 - Host tests for the convergence logic with a simulated oscillator.
+
+## Amendment (owner, 2026-12-04): on everywhere
+
+A tuned output (its `OC::DAC` autotune table is valid, set by the oscillator
+Tune or the o_C autotuner) stays corrected in every app until the user Clears
+it, across reboots and preset recalls, with no per-app switch to manage. The
+correction is a function of the hardware table (`DAC::autotune_valid`), not of
+the per-app I/O "Tuning" setting: `IOSettings::autotune_data_enabled(ch)` is
+now "table valid and not opted out" (`src/TuneCorrection.h`). An app may opt
+single physical outputs out with `IOSettings::set_tune_optout(mask)`; the mask
+is not stored and not part of a preset, and the default is none. The
+LinnStrument app opts out every output that is not Pitch, Note or Bend in the
+current mode (and the clock bridge's); the References app opts out the output
+it is autotuning, so the measurement is of the uncorrected DAC. The "Tuning"
+row in the I/O menu is a read-only status ("Tuned" / "----"); its stored value
+is no longer read, and a Captain SysEx write to it is accepted and ignored.
+This supersedes the earlier "Tune sets the app's Tuning" design (reverted).
+Clear (Tune screen, Cal Routine, autotuner long-press) invalidates the table
+and so ends the correction everywhere; persistence is unchanged (GLOBALS.CFG,
+boot restore only).

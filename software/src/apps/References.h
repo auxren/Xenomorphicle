@@ -675,14 +675,18 @@ void AppReferences::Init() {
 void AppReferences::Process(OC::IOFrame *ioframe) {
     
   bool autotuner_active = false;
+  uint32_t optout = 0;
   for (auto &channel : channels_) {
     channel.Update(ioframe);
     if (channel.autotuner_active()) {
+      optout |= 1u << channel.get_channel();   // measure the uncorrected output
       channel.measure_frequency_and_calc_error(ioframe);
       autotuner.Tick();
       autotuner_active = true;
     }
   }
+
+  mutable_io_settings().set_tune_optout(optout);
 
   if (!autotuner_active && FreqMeasure.available()) {
     // average several readings together

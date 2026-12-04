@@ -27,6 +27,7 @@
 
 #include "OC_cv_utils.h"
 #include "OC_DAC.h"
+#include "TuneCorrection.h"
 #include "OC_strings.h"
 #include "util/util_settings.h"
 
@@ -84,9 +85,17 @@ public:
     return static_cast<OutputVoltageScaling>(get_value(channel_setting(IO_SETTING_A_SCALING, channel)));
   }
 
+  // "On everywhere": the output's Tune / autotune table (valid in the
+  // hardware) corrects it in every app, unless the app opted the output out.
+  // The A_TUNING setting is storage only now and is not read.
   inline bool autotune_data_enabled(int channel) const {
-    return get_value(channel_setting(IO_SETTING_A_TUNING, channel));
+    return TuneCorrectionApplies(DAC::autotune_valid(channel), tune_optout_, channel);
   }
+
+  // Per physical channel bit mask of outputs the running app keeps
+  // uncorrected. Not stored, not part of a preset; default 0 (none).
+  void set_tune_optout(uint32_t mask) { tune_optout_ = mask; }
+  uint32_t tune_optout() const { return tune_optout_; }
 
   uint32_t status_mask(int channel) const {
     return
@@ -154,6 +163,9 @@ public:
     { 0, 0, 1, "DAC calibr.", OC::autotune_enable_strings, settings::STORAGE_TYPE_U4 },
 #endif
   }};
+
+private:
+  uint32_t tune_optout_ = 0;
 };
 
 

@@ -173,18 +173,19 @@ FLASHMEM void AppLinnStrument::ForceScaling() {
   for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch)
     io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_SCALING, ch),
                    OC::VOLTAGE_SCALING_1V_PER_OCT);
-  // An output uses its oscillator Tune table only when it is tuned and carries
-  // Pitch, Note or Bend in the current mode (and the clock bridge has not taken
-  // it); else the Cal Routine table. The layout is in panel order, the setting
-  // and the table by physical DAC channel (IO::Write, DAC::PitchToScaledDAC).
+  // A tuned output is corrected in every app ("on everywhere"). Linn opts out
+  // the outputs that do not carry Pitch, Note or Bend in the current mode (and
+  // the ones the clock bridge has taken): they keep the Cal Routine table. The
+  // layout is in panel order, the mask by physical DAC channel (IO::Write).
   // Re-run on every change of mode, layout or clock outputs.
+  uint32_t optout = 0;
   for (uint8_t o = 0; o < linn::kOutputs; ++o) {
     const int phys = CalRoutinePorts::PanelOutPhys(o);
     const bool tuned = OC::global_settings.autotune_calibration_data.channels[phys].is_valid();
     const bool use = !Overridden(o) && linn::UsesTuneCorrection(settings_, o, tuned);
-    io.apply_value(OC::IOSettings::channel_setting(OC::IO_SETTING_A_TUNING, phys),
-                   use ? 1 : 0);   // 1 = "Auto", 0 = "Dflt"
+    if (!use) optout |= 1u << phys;
   }
+  io.set_tune_optout(optout);
 }
 
 // Full reset: mode change, a restore, Init. Forgets received bend ranges.

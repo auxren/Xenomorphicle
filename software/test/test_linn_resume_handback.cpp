@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
         "RestoreAppData arms suspended_ (new settings must reach the next Resume)");
   check(resume.find("ForceScaling();") != std::string::npos &&
         resume.find("RequestRelease();") != std::string::npos,
-        "Resume still applies scaling/Tuning and releases voices");
+        "Resume still applies scaling/opt-out and releases voices");
   const std::string pe = slurp(argc > 2 ? argv[2] : "../src/PresetEngine.cpp");
   size_t sus = pe.find("DispatchAppEvent(APP_EVENT_SUSPEND);");
   size_t app = pe.find("ApplyAppDataFromPreset(capture);");

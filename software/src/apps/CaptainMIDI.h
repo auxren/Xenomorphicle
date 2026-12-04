@@ -1414,10 +1414,8 @@ public:
                     value);
                 break;
               case 1:
+                // Read-only since "on everywhere": the table decides.
                 if (value > 1) return SYXERR_VALUE;
-                io.apply_value(
-                    OC::IOSettings::channel_setting(OC::IO_SETTING_A_TUNING, idx),
-                    value);
                 break;
             }
             return 0;
