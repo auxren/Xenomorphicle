@@ -1,0 +1,124 @@
+// Host tests for the 200e bus collision helpers (src/BusRelease.h).
+#include <cstdio>
+#include <vector>
+#include "../src/BusRelease.h"
+
+using namespace BusRelease;
+
+static int checks = 0, fails = 0;
+#define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+// Open-drain wire model: records every START/STOP a receiver would see.
+struct Wire {
+  bool scl = true, sda = true;
+  bool slave_holds_sda = false;
+  int slave_release_after = 0;      // SCL rising edges until the slave lets go
+  int starts = 0, stops = 0, rising = 0;
+  std::vector<char> log;            // 'c'/'C' scl low/high, 'd'/'D' sda low/high
+  bool line_sda() const { return sda && !slave_holds_sda; }
+  void scl_(bool h) {
+    if (h && !scl) {
+      ++rising;
+      if (slave_holds_sda && rising >= slave_release_after) slave_holds_sda = false;
+    }
+    scl = h; log.push_back(h ? 'C' : 'c');
+  }
+  void sda_(bool h) {
+    const bool before = line_sda();
+    sda = h;
+    const bool after = line_sda();
+    if (scl && before && !after) ++starts;
+    if (scl && !before && after) ++stops;
+    log.push_back(h ? 'D' : 'd');
+  }
+};
+struct Pins {
+  Wire &w;
+  void scl(bool h) { w.scl_(h); }
+  void sda(bool h) { w.sda_(h); }
+  void wait_us(uint32_t) {}
+  bool read_sda() { return w.line_sda(); }
+};
+
+static int idx(const std::vector<char> &v, char c) {
+  for (size_t i = 0; i < v.size(); ++i) if (v[i] == c) return (int)i;
+  return -1;
+}
+
+static void test_stop_is_a_real_stop() {
+  Wire w; Pins p{w};
+  GenerateStop(p);
+  CHECK(w.starts == 0);           // the old recovery made a START here
+  CHECK(w.stops == 1);
+  CHECK(idx(w.log, 'c') < idx(w.log, 'd'));   // SCL low before SDA low
+  CHECK(idx(w.log, 'C') < idx(w.log, 'D'));   // SCL high before SDA high
+  CHECK(w.scl && w.sda);          // bus left released
+}
+
+static void test_stop_after_lines_left_high() {
+  // the old stage 2 left SCL and SDA high before its "STOP": must still be clean
+  Wire w; Pins p{w};
+  w.scl = true; w.sda = true;
+  GenerateStop(p);
+  CHECK(w.starts == 0);
+  CHECK(w.stops == 1);
+}
+
+static void test_release_does_nothing_on_free_sda() {
+  Wire w; Pins p{w};
+  CHECK(ReleaseSda(p) == 0);
+  CHECK(w.rising == 0);           // no phantom clock into a receiver
+}
+
+static void test_release_frees_a_held_sda() {
+  Wire w; Pins p{w};
+  w.slave_holds_sda = true; w.slave_release_after = 3;
+  CHECK(ReleaseSda(p) == 3);
+  CHECK(w.line_sda());
+  CHECK(w.starts == 0 && w.stops == 0);
+}
+
+static void test_release_gives_up_after_nine() {
+  Wire w; Pins p{w};
+  w.slave_holds_sda = true; w.slave_release_after = 1000;
+  CHECK(ReleaseSda(p) == 9);
+}
+
+static void test_gap() {
+  CHECK(GapOk(1000, 0));                         // no STOP seen yet
+  CHECK(!GapOk(1000, 900));
+  CHECK(!GapOk(1000 + kStopGapUs - 1, 1000));
+  CHECK(GapOk(1000 + kStopGapUs, 1000));
+}
+
+static void test_gap_wrap() {
+  // last stop 0xFFFFFF00, now 0x40: elapsed 0x140 = 320 us >= 300
+  CHECK(GapOk(0x40, 0xFFFFFF00u));
+  CHECK(!GapOk(0x10, 0xFFFFFF00u));              // 272 us
+}
+
+static void test_backoff_range_and_spread() {
+  uint32_t s = 12345;
+  int seen[16] = {};
+  for (int i = 0; i < 2000; ++i) {
+    const uint32_t b = Backoff(s);
+    CHECK(b >= kBackoffMinMs && b < kBackoffMinMs + kBackoffSpanMs);
+    if (b < 16) seen[b]++;
+  }
+  for (uint32_t v = kBackoffMinMs; v < kBackoffMinMs + kBackoffSpanMs; ++v) CHECK(seen[v] > 100);
+  uint32_t z = 0;
+  CHECK(Backoff(z) >= kBackoffMinMs && z != 0);  // zero seed recovers
+}
+
+int main() {
+  test_stop_is_a_real_stop();
+  test_stop_after_lines_left_high();
+  test_release_does_nothing_on_free_sda();
+  test_release_frees_a_held_sda();
+  test_release_gives_up_after_nine();
+  test_gap();
+  test_gap_wrap();
+  test_backoff_range_and_spread();
+  printf("test_bus_release: %d checks, %d failures\n", checks, fails);
+  return fails ? 1 : 0;
+}

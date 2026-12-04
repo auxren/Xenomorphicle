@@ -24,6 +24,7 @@
 #include "CalRec.h"
 #include "apps/CalRunActive.h"
 #include "CalReplyRing.h"
+#include "BusRelease.h"
 
 extern volatile uint32_t loop_counter;  // Main.cpp (global scope)
 
@@ -72,12 +73,24 @@ struct EtxStats {
 };
 static EtxStats etx_stats;
 
+// Collision handling (BusRelease.h). last_stop_us: our own STOPs (etx) and
+// STOPs our slave sees (ISR); tx_gate_open() keeps kStopGapUs after it.
+// backoff_until_ms: random 2-9 ms after an arbitration loss. alf_limbo: an
+// ALF whose winner sent no STOP within kAlfWaitUs; bus_stuck_check() then
+// uses a 50 ms no-activity threshold instead of 3 s.
+static volatile uint32_t last_stop_us = 0;
+static uint32_t backoff_until_ms = 0;
+static uint32_t backoff_seed = 0;
+static bool alf_limbo = false;
+static uint32_t alf_clean = 0, alf_limbo_n = 0;
+
 static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
   EtxStats &e = etx_stats;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;
   const uint32_t t0 = micros();
   const uint8_t r = Wire.endTransmission();
   const uint32_t dt = micros() - t0;
+  if (r == 0 || r == 2) last_stop_us = micros() | 1;  // Wire ended with our STOP
   if (dt > e.max_us) e.max_us = dt;
   switch (r) {
     case 0: e.ok++; break;
@@ -90,6 +103,15 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0) {
         e.alf_ms = millis() ? millis() : 1;
         e.alf_msr = msr;
         e.alf_ssr = LPI2C1_SSR;
+        // The winner normally finishes in ~1 ms (a 272e frame). Wait for its
+        // STOP, bounded; never touch the pads here -- a long WPM transfer
+        // may have won, and cutting it corrupts a backup.
+        const uint32_t w0 = micros();
+        while ((LPI2C1_MSR & LPI2C_MSR_BBF) && micros() - w0 < BusRelease::kAlfWaitUs) {}
+        if (LPI2C1_MSR & LPI2C_MSR_BBF) { alf_limbo = true; ++alf_limbo_n; }
+        else { ++alf_clean; last_stop_us = micros() | 1; }
+        if (!backoff_seed) backoff_seed = micros() ^ (LPI2C1_SSR << 7) ^ 0xA5A5u;
+        backoff_until_ms = millis() + BusRelease::Backoff(backoff_seed);
       } else {
         e.tmo++;
       }
@@ -246,6 +268,7 @@ static void lpi2c1_slave_isr() {
     }
     card_tx_open = false;
     stats.stops++;
+    if (status & LPI2C_SSR_SDF) last_stop_us = micros() | 1;
   }
   // Slave transmit: normally only card_addr7 reads request TX data, but a
   // malformed/glitched read at another matched address would leave TDF
@@ -1466,6 +1489,8 @@ struct StuckEv {
   // reset). SSR RDF(bit1)/SBF(bit24) set with RXSTALL = our slave holds SCL.
   uint32_t ssr, scfgr1, sier, ssr_s1, ms_since_alf;
   uint8_t  nvic_en;      // LPI2C1 IRQ enabled in the NVIC
+  uint8_t  pulses;       // SCL pulses stage 2 needed to free SDA (0 = SDA was free)
+  uint8_t  limbo;        // fired on the 50 ms post-ALF threshold
 };
 static StuckEv stuck_ev[8];
 static uint32_t stuck_ev_n = 0;
@@ -1488,6 +1513,8 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
   ev.sier = LPI2C1_SIER;
   ev.nvic_en = NVIC_IS_ENABLED(IRQ_LPI2C1) ? 1 : 0;
   ev.ms_since_alf = etx_stats.alf_ms ? ev.t_ms - etx_stats.alf_ms : 0;
+  ev.limbo = alf_limbo ? 1 : 0;
+  alf_limbo = false;
   Serial.printf("PresetBus: bus stuck (BBF 3s, no RX) - recovering [held=%lu msr=%08lX scl/sda=%u/%u lasttx@%lu lastrx@%lu isr=%lu]\n",
                 (unsigned long)ev.held_ms, (unsigned long)ev.msr, ev.in_scl, ev.in_sda,
                 (unsigned long)ev.lasttx_ms, (unsigned long)ev.lastrx_ms, (unsigned long)ev.isr);
@@ -1507,23 +1534,25 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
     return;
   }
 
-  // stage 2: bit-bang 9 SCL pulses with SDA released so a slave stuck
-  // mid-byte can finish shifting, then generate a STOP by hand.
+  // stage 2: a REAL STOP (BusRelease.h). Pulse SCL only while SDA reads
+  // low (a slave stuck mid-byte); with SDA high, pulses would clock phantom
+  // bits into every receiver. The old code pulled SDA low with SCL high here,
+  // which is a START, then a STOP: it cut frames in every module.
   // (Pins 18=SDA / 19=SCL run through the level shifter; open-drain only.)
-  pinMode(18, OUTPUT_OPENDRAIN);
-  pinMode(19, OUTPUT_OPENDRAIN);
-  digitalWrite(18, HIGH);
-  for (int i = 0; i < 9; ++i) {
-    digitalWrite(19, LOW);
-    delayMicroseconds(5);
+  {
+    struct TeensyPins {
+      void scl(bool h) { digitalWrite(19, h ? HIGH : LOW); }
+      void sda(bool h) { digitalWrite(18, h ? HIGH : LOW); }
+      void wait_us(uint32_t us) { delayMicroseconds(us); }
+      bool read_sda() { return digitalRead(18); }
+    } pins;
+    digitalWrite(18, HIGH);
     digitalWrite(19, HIGH);
-    delayMicroseconds(5);
-    if (digitalRead(18)) break;  // SDA released: done
+    pinMode(18, OUTPUT_OPENDRAIN);
+    pinMode(19, OUTPUT_OPENDRAIN);
+    ev.pulses = BusRelease::ReleaseSda(pins);
+    BusRelease::GenerateStop(pins);
   }
-  digitalWrite(18, LOW);   // STOP: SDA low->high while SCL high
-  delayMicroseconds(5);
-  digitalWrite(18, HIGH);
-  delayMicroseconds(5);
 
   // stage 3: hand the pads back to LPI2C and rebuild both engines
   Wire.begin();
@@ -1547,6 +1576,7 @@ FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
 static inline void bus_stuck_check() {
   if (!(LPI2C1_MSR & LPI2C_MSR_BBF)) {
     bbf_since_ms = 0;
+    alf_limbo = false;
     if (etx_stats.alf_ms) {  // first idle read after an ALF return
       const uint32_t d = millis() - etx_stats.alf_ms;
       etx_stats.alf_clear_last = d;
@@ -1560,7 +1590,7 @@ static inline void bus_stuck_check() {
     bbf_since_ms = now;
     return;
   }
-  if (now - bbf_since_ms < 3000) return;
+  if (now - bbf_since_ms < (alf_limbo ? 50u : 3000u)) return;
   // "Stuck" must mean NO activity of any kind, or we'd fire mid-transfer:
   // - GC frames drain through the ring (last_rx_ms)
   // - card-serving traffic hits only the ISR (isr_count), never the ring
@@ -1839,6 +1869,8 @@ FLASHMEM static bool tx_gate_open() {
       && now - last_bbf_ms < FOREIGN_XFER_GAP_MS)
     return false;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) return false;
+  if (int32_t(now - backoff_until_ms) < 0) return false;
+  if (!BusRelease::GapOk(micros(), last_stop_us)) return false;
   return true;
 }
 
@@ -2052,6 +2084,9 @@ FLASHMEM void DebugDump() {
                 (unsigned long)etx_stats.alf_msr, (unsigned long)etx_stats.alf_ssr,
                 (unsigned long)etx_stats.alf_clear_last, (unsigned long)etx_stats.alf_clear_max,
                 etx_stats.alf_ms ? 1u : 0u);
+  Serial.printf("collide: alf_clean=%lu alf_limbo=%lu backoff_until=%lu\n",
+                (unsigned long)alf_clean, (unsigned long)alf_limbo_n,
+                (unsigned long)backoff_until_ms);
   Serial.printf("slave now: ssr=%08lX scfgr1=%08lX sier=%08lX nvic=%u\n",
                 (unsigned long)LPI2C1_SSR, (unsigned long)LPI2C1_SCFGR1,
                 (unsigned long)LPI2C1_SIER, NVIC_IS_ENABLED(IRQ_LPI2C1) ? 1u : 0u);
@@ -2063,9 +2098,9 @@ FLASHMEM void DebugDump() {
                   (unsigned long)e.lasttx_ms,
                   e.b[0], e.b[1], e.b[2], e.b[3],
                   (unsigned long)e.lastrx_ms, (unsigned long)e.isr);
-    Serial.printf("  slave: ssr=%08lX ssr_s1=%08lX scfgr1=%08lX sier=%08lX nvic=%u ms_since_alf=%lu\n",
+    Serial.printf("  slave: ssr=%08lX ssr_s1=%08lX scfgr1=%08lX sier=%08lX nvic=%u ms_since_alf=%lu pulses=%u limbo=%u\n",
                   (unsigned long)e.ssr, (unsigned long)e.ssr_s1, (unsigned long)e.scfgr1,
-                  (unsigned long)e.sier, e.nvic_en, (unsigned long)e.ms_since_alf);
+                  (unsigned long)e.sier, e.nvic_en, (unsigned long)e.ms_since_alf, e.pulses, e.limbo);
   }
   Serial.printf("midi tx ring: merged=%lu promoted=%lu dropped=%lu\n",
                 midi_tx.merged, midi_tx.promoted, midi_tx.dropped);
