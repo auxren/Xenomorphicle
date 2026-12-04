@@ -900,7 +900,8 @@ public:
                 profiles[i].vid = (data >> 32) & 0xFFFF;
                 profiles[i].pid = (data >> 16) & 0xFFFF;
                 profiles[i].setup = constrain((int)(data & 0xFF), 0, kNumSetups - 1);
-                profiles[i].no_bus_thru = (data >> 8) & 1;
+                // no choice bit = saved before bus thru defaulted off
+                profiles[i].no_bus_thru = BusThru::ProfileNoBusThru(data);
                 if (PhzConfig::getValue(DEVICE_PROFILE_KEY + 16 + i, data)) {
                     memcpy(profiles[i].name, &data, 8);
                     profiles[i].name[8] = 0;
@@ -2291,7 +2292,7 @@ FLASHMEM void AppCaptainMIDI::PersistProfiles() {
         if (profiles[i].vid)
             v = kProfileMagic | (uint64_t(profiles[i].vid) << 32) |
                 (uint64_t(profiles[i].pid) << 16) | profiles[i].setup |
-                (profiles[i].no_bus_thru ? (uint64_t(1) << 8) : 0);
+                BusThru::ProfileBusBits(profiles[i].no_bus_thru);
         PhzConfig::setValue(DEVICE_PROFILE_KEY + i, v);
         uint64_t nm = 0;
         memcpy(&nm, profiles[i].name, 8);

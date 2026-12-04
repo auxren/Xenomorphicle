@@ -20,9 +20,25 @@ static bool has(const std::string &s, const char *t) { return s.find(t) != std::
 
 int main() {
   // constants: bus bit set by default, nothing else; devices start suppressed
-  CHECK(BusThru::kDefaultThruDisable == (1 << 5));
-  CHECK((BusThru::kDefaultThruDisable & ~BusThru::kBusMask) == 0);
+  CHECK(BusThru::kDefaultThruDisable == ((1 << 5) | (1 << 7)));
+  CHECK((BusThru::kDefaultThruDisable & ~(BusThru::kBusMask | BusThru::kChoiceBit)) == 0);
   CHECK(BusThru::kDefaultNoBusThru == 1);
+
+  // --- retroactive migration decision (pure) ---
+  using namespace BusThru;
+  // Quadrants: old save (no choice bit) -> bus off, other bits kept, bit set
+  CHECK(MigrateThruDisable(0x00) == (kBusMask | kChoiceBit));          // old "all on"
+  CHECK(MigrateThruDisable(0x03) == (0x03 | kBusMask | kChoiceBit));   // other offs kept
+  // new save: respected both ways (choice bit present)
+  CHECK(MigrateThruDisable(kChoiceBit) == kChoiceBit);                 // user chose bus ON
+  CHECK(MigrateThruDisable(kChoiceBit | kBusMask) == (kChoiceBit | kBusMask));
+  CHECK(MigrateThruDisable(MigrateThruDisable(0)) == MigrateThruDisable(0));  // idempotent
+  // Captain profile: old word (bit 8 = 0, no choice bit) -> off
+  CHECK(ProfileNoBusThru(0xA5ULL << 48) == 1);
+  CHECK(ProfileNoBusThru((0xA5ULL << 48) | kProfileNoBusBit) == 1);
+  // new word: ON sticks, OFF sticks
+  CHECK(ProfileNoBusThru(ProfileBusBits(0)) == 0);
+  CHECK(ProfileNoBusThru(ProfileBusBits(1)) == 1);
 
   const std::string hs = slurp("../src/HSUtils.cpp");
   const std::string cap = slurp("../src/apps/CaptainMIDI.h");
@@ -46,8 +62,13 @@ int main() {
   CHECK(!has(cap, "port_no_bus_thru[2] = {0, 0};"));
   CHECK(!has(cap, "profiles[i].no_bus_thru : 0;"));
 
-  // stored profiles still load verbatim (no migration): bit 8 -> no_bus_thru
-  CHECK(has(cap, "profiles[i].no_bus_thru = (data >> 8) & 1;"));
+  // migration wiring: load goes through the helpers, save writes the choice bit
+  const std::string quad = slurp("../src/apps/Quadrants.h");
+  CHECK(has(quad, "midi_thru_disable = BusThru::MigrateThruDisable(midi_thru_disable);"));
+  CHECK(has(cap, "profiles[i].no_bus_thru = BusThru::ProfileNoBusThru(data);"));
+  CHECK(has(cap, "BusThru::ProfileBusBits(profiles[i].no_bus_thru)"));
+  CHECK(!has(cap, "profiles[i].no_bus_thru = (data >> 8) & 1;"));
+  CHECK(has(hs, "static_assert(BusThru::kChoiceBit == mMaskReserved2"));
 
   printf("%d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;
