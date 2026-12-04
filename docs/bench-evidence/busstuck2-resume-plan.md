@@ -15,11 +15,20 @@ module oddity (no QUERY reply, Remote dead, LEDs frozen). Stop, send nothing
 more, read `b` (stuck ring included), save evidence, tell the arbiter and Oren.
 Never power-cycle before the evidence is captured.
 
-0. Oren, before anything: note the 272e's LEDs (frozen pattern / off), then
-   read nothing else from it.
+0. Oren, before anything: note the 272e's LEDs (frozen pattern / off).
+   Optional, only if the arbiter grants them, before the power cycle (see
+   272e-halt-paths.md, "next freeze"):
+   a. an address-only probe of 0x5E (START, 0x5E<<1, STOP; no data byte).
+      NACK = the 272e switched its own-address ACK off (BACKUP/RESTORE/SAVE
+      busy-wait family); ACK = main-loop wait with AA on (tuner wait family).
+   b. Oren scopes 272e P2.5/P2.6 (continuous bursts = FM-tuner tune wait)
+      and P0.6 (stuck low = panel-interrupt wait).
 1. Oren power-cycles the case (Xeno stays on USB; it does not reboot).
-2. Oren reads the 272e firmware version (200e Modules app, or the panel after
-   power-up). Compare with 272e-halt-paths.md: if the image has the key-23
+2. Identify the 272e image: `q5E` three times (4th reply byte always FF =
+   stock family; varying bytes starting A5 5A = diag/probe build), and Oren
+   holds Remote for a fresh 0x13 version frame (the Modules app caches the
+   version per address, so a shown 31.0C1 may be from 2026-10-20). Key code 23
+   is a hard halt in every image except 31.0C1 and 32.rc.1. Compare with 272e-halt-paths.md: if the image has the key-23
    hard-halt path, record that before going on.
 3. If flashing 9189edda: t/Qp/b, `xeno_flash.py <hex>` (exactly one
    argument), silent t then one pew!, Qp byte-identical. Read `b`: the
@@ -46,3 +55,11 @@ What each outcome means:
   the 272e is the trigger (see 272e-halt-paths.md for the paths).
 - Nothing in 25 min: the earlier events needed longer play or the panel;
   repeat 6 with Oren playing the LinnStrument for 10 min.
+
+Lead mechanism after the 272e survey [hypothesis]: a frame cut off mid-way
+(e.g. by a 3 s stuck event) leaves orphan bytes in the 272e's receive ring;
+later bus-MIDI frames are then parsed from the wrong offset and can read as
+RECALL (unbounded FM-tuner wait, 0x6F94-0x6FBF) or SAVE/0x07/0x08/BACKUP/
+RESTORE (unbounded waits at 0x884E, 0x5D1A, 0x5E64). If true, the order is:
+stuck event first, freeze later, and the fix on our side is to never leave a
+frame half-sent (and to understand what holds the bus for 3 s).
