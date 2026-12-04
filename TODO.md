@@ -11,6 +11,10 @@ Xenomorpher — known open
 
 ## Storage and presets
 
+- [ ] Bench-verify: a preset save keeps the LinnStrument app's held notes (bug seen
+  2026-12-04, `docs/bench-evidence/osctune/`: save handback RESUME released them;
+  fix on branch tune-auto 4af0315a/b178b034, not flashed yet).
+
 * **`ExportSlot` / `ImportSlot` still have no direct caller.** Preset
   containers live on internal flash unconditionally (`PresetEngine.cpp`,
   `preset_fs()`); nothing in `PresetBusUI`, the apps or the serial console
