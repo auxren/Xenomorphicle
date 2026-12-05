@@ -200,10 +200,19 @@ static PointRun RunPoint(SimCounter &c, double gate_ms = 100) {
 
 static double centsOff(double f, double ref) { return 1200.0 * std::log2(f / ref); }
 
+static void test_low_hint_text() {
+  OscTune::Outcome o = {};
+  CHECK(!LowHintLine(o, 0) && !LowHintLine(o, 1));
+  o.low_lost = true;
+  CHECK(!strcmp(LowHintLine(o, 0), "LOW POINTS < 10 Hz"));
+  CHECK(!strcmp(LowHintLine(o, 1), "TURN OSC UP 1-2 OCT"));
+  CHECK(strlen(LowHintLine(o, 0)) <= (size_t)kLineChars && strlen(LowHintLine(o, 1)) <= (size_t)kLineChars);
+}
+
 static void test_constants_are_consistent() {
   CHECK(OscTune::kSettleMs == 400);
   CHECK(kWindow == 4 && kMaxResults == 8);
-  CHECK(kMaxSpreadCents == 2.0);
+  CHECK(kMaxSpreadCents == 3.0);
   CHECK(kSlowBelowHz == 60.0);
   // the point budget covers the straddle result plus kMaxResults SLOW gates
   CHECK(kPointTimeoutMs >= (uint32_t)(kMaxResults + 1) * 1000u);
@@ -257,15 +266,18 @@ static void test_old_single_reading_fails_the_drift_test() {
 // A point that never settles inside the tolerance: +-3 cents alternating.
 static void test_noisy_point_beyond_tolerance_is_not_ok() {
   SimCounter c;
-  c.hz_settled = 440.0; c.noise_cents = 3.0;      // spread 6 cents on every window
+  c.hz_settled = 440.0; c.noise_cents = 4.0;      // spread 8 cents on every window
   PointRun r = RunPoint(c);
   CHECK(!r.reading.ok);
   CHECK(!r.timeout);
   // after the 8th result: 400 + straddle + 8 x 100 ms
   CHECK(r.ms >= 400 + 800 && r.ms <= 400 + 100 + 800 + 110);
-  // just inside the tolerance passes: +-0.9 cent is a 1.8 cent spread
-  SimCounter d; d.noise_cents = 0.9;
+  // just inside the tolerance passes: +-1.4 cents is a 2.8 cent spread
+  SimCounter d; d.noise_cents = 1.4;
   CHECK(RunPoint(d).reading.ok);
+  // a 2.5 cent spread (a healthy p95 case, over the old 2 cents) passes too
+  SimCounter e; e.noise_cents = 1.25;
+  CHECK(RunPoint(e).reading.ok);
 }
 
 static void test_averager_window_and_failures() {
@@ -435,6 +447,7 @@ int main() {
   test_pacer_point_budget();
   test_pacer_survives_millis_wrap();
   test_constants_are_consistent();
+  test_low_hint_text();
   test_settled_point_gives_the_mean();
   test_drifting_then_settled_gives_the_settled_mean();
   test_old_single_reading_fails_the_drift_test();

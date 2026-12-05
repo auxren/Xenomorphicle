@@ -25,12 +25,15 @@ constexpr uint32_t kReadTimeoutMs = 3000;
 constexpr int kWindow = 4;
 constexpr int kMaxResults = 8;
 // The window is accepted when max-min of its results is within this. The
-// counter's own limit is 2 cents (1 sigma, kMaxSigmaCents); the oscillator's
-// real stability on a settled point is well under a cent, and the state
-// machine converges to 1 cent (OscTune::kTolCents), so a 2 cent spread keeps
-// the mean's error under the convergence tolerance while a still-drifting
-// oscillator (tens of cents) fails.
-constexpr double kMaxSpreadCents = 2.0;
+// counter's own limit is 2 cents (1 sigma, kMaxSigmaCents). A 2 hour bench run
+// on a 258 (SLOW gate, docs/bench-evidence/unattended-1204) measured the
+// reading-to-reading jitter of a healthy oscillator at median 0.42 cent, p95
+// 1.16 cents; the max-min of 4 such readings therefore passed 2 cents now and
+// then and healthy points were called unstable. 3 cents clears that p95 spread
+// while the mean (of 4) still lands well inside the 1 cent convergence
+// tolerance (OscTune::kTolCents), and a still-drifting oscillator (tens of
+// cents) fails.
+constexpr double kMaxSpreadCents = 3.0;
 // A point's whole budget from the end of the settle: the straddle result and
 // kMaxResults results at the SLOW gate (1 s each) is 9 s, plus margin.
 constexpr uint32_t kPointTimeoutMs = 12000;
@@ -174,6 +177,13 @@ inline char OutLetter(int label) {
 inline const char *ScaleText(uint8_t scale) {
   return scale == (uint8_t)OscTune::Scale::V1_2 ? "1.2 V/oct"
        : scale == (uint8_t)OscTune::Scale::V1 ? "1 V/oct" : nullptr;
+}
+
+// The result screen's two-line hint when the bottom of the span was lost to
+// "no signal" (OscTune::Outcome::low_lost): nullptr when there is none to give.
+inline const char *LowHintLine(const OscTune::Outcome &o, int line) {
+  if (!o.low_lost) return nullptr;
+  return line == 0 ? "LOW POINTS < 10 Hz" : "TURN OSC UP 1-2 OCT";
 }
 
 inline int ClampPoint(int point) {
