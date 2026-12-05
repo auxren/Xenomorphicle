@@ -27,6 +27,7 @@
 #include "BusRelease.h"
 #include "BusCapCore.h"
 #include "BusCapture.h"
+#include "BusDebugCore.h"
 
 extern volatile uint32_t loop_counter;  // Main.cpp (global scope)
 
@@ -121,6 +122,7 @@ static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0, uint8_t addr7 = 0)
       const uint32_t msr = LPI2C1_MSR;
       if (msr & LPI2C_MSR_ALF) {
         BusCap::Trigger(BusCap::kCauseAlf);
+        BusDebug::NoteAlf();   // one store: the Debug app's scope pulse follows it
         e.alf++;
         e.alf_ms = millis() ? millis() : 1;
         e.alf_msr = msr;
@@ -1581,6 +1583,7 @@ static uint32_t stuck_ev_n = 0;
 
 FLASHMEM __attribute__((noinline)) static void bus_stuck_recover() {
   stats.bus_stuck++;
+  BusDebug::NoteAlf();   // the recovery is a scope event too (one store)
   StuckEv &ev = stuck_ev[stuck_ev_n++ & 7];
   memset(&ev, 0, sizeof(ev));
   ev.t_ms = millis();
@@ -2098,7 +2101,30 @@ bool Verbose() { return verbose; }
 // One line on what the last BACKUP wrote, by card address. The coverage is
 // live (a later write into the card moves it); bytes= on the master line is
 // the frozen one.
-#ifdef BUSCAP_ENABLED
+// BusDebug::Read(): counters plus one read of each pad. Loop context.
+FLASHMEM void DebugSnapshot(BusDebug::Snapshot *s) {
+  const EtxStats &e = etx_stats;
+  s->etx_ok = e.ok;
+  s->etx_nack = e.nack;
+  s->etx_alf = e.alf;
+  s->etx_tmo = e.tmo;
+  s->etx_fef = e.fef;
+  s->etx_other = e.other;
+  s->fef_stale = e.fef_stale;
+  s->bus_stuck = stats.bus_stuck;
+  s->bus_recovered = stats.bus_recovered;
+  uint16_t c[2] = {0, 0};
+  uint8_t b[2] = {12, 12};
+  const bool ok_sda = pad_adc_read(0, &c[0], &b[0]);
+  const bool ok_scl = pad_adc_read(1, &c[1], &b[1]);
+  s->pads_ok = ok_sda && ok_scl;
+  s->sda_mv = ok_sda ? BusCap::CodeToMv(c[0], b[0]) : 0;
+  s->scl_mv = ok_scl ? BusCap::CodeToMv(c[1], b[1]) : 0;
+  s->sda = ok_sda ? BusCap::PadBit(c[0], b[0]) : 1;
+  s->scl = ok_scl ? BusCap::PadBit(c[1], b[1]) : 1;
+}
+
+#ifdef BUSCAP_CONSOLE
 // Console ~p: one-shot pad read, both lines: raw code, mV, 0/1. While a
 // capture runs the values are its newest samples (src=cap), else a conversion.
 FLASHMEM void DebugPads() {

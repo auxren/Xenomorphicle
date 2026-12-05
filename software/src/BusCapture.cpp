@@ -395,6 +395,7 @@ FLASHMEM void FreezeToSlot() {
   r.filled = true;
 }
 
+#ifdef BUSCAP_CONSOLE
 FLASHMEM const char* PhaseName() {
   switch (g_phase) {
     case kRunning: return "run";
@@ -403,6 +404,8 @@ FLASHMEM const char* PhaseName() {
     default: return "idle";
   }
 }
+
+#endif
 
 FLASHMEM bool ArmFor(Arm a) {
   if (g_phase != kIdle) Release();
@@ -419,22 +422,30 @@ FLASHMEM bool ArmFor(Arm a) {
   const char* why = Acquire();
   for (uint8_t s = 0; s < kSlots; ++s) {
     if (had[s] && !(slot[s] && rec[s].filled)) {
+      (void)had_cause; (void)had_ms;
+#ifdef BUSCAP_CONSOLE
       Serial.printf("BUSCAP,DISCARD,slot=%u,cause=%s,age_ms=%lu (discarded; ~d first to read it)\n",
                     s, CauseName(had_cause[s]), (unsigned long)(millis() - had_ms[s]));
+#endif
     }
   }
   if (why) {
+#ifdef BUSCAP_CONSOLE
     Serial.printf("BUSCAP,ERR,%s\n", why);
+#endif
     return false;
   }
   arm = a;
   StartRing();
+#ifdef BUSCAP_CONSOLE
   Serial.printf("BUSCAP,ARMED,%s,rate_hz=%lu,bits=%u,adck_hz=%lu,conv_ns=%lu,dma_ch=%u\n",
                 ArmName(a), (unsigned long)plan.rate_hz, kCaptureBits, (unsigned long)plan.adck_hz,
                 (unsigned long)plan.conv_ns, dma->channel);
+#endif
   return true;
 }
 
+#ifdef BUSCAP_CONSOLE
 FLASHMEM void Status() {
   if (g_phase == kRunning || g_phase == kPost) CheckErrors();
   Serial.printf("BUSCAP,STATUS,armed=%s,phase=%s,rate_hz=%lu,bits=%u,adck_hz=%lu,conv_ns=%lu,"
@@ -454,9 +465,13 @@ FLASHMEM void Status() {
   }
 }
 
+#endif  // BUSCAP_CONSOLE
+
 }  // namespace hw
 
+#ifdef BUSCAP_CONSOLE
 static void SerialSink(void*, const char* s, uint32_t len) { Serial.write(s, len); }
+#endif
 
 // ---- hot paths: never FLASHMEM ---------------------------------------------
 
@@ -524,6 +539,21 @@ FLASHMEM void ServiceSlow() {
   }
 }
 
+// ---- app API ---------------------------------------------------------------------
+FLASHMEM bool AppArm() { return hw::ArmFor(kArmAlf); }
+FLASHMEM bool IsArmed() { return g_phase != kIdle; }
+FLASHMEM void AppDisarm(bool keep_records) {
+  if (g_phase != kIdle) hw::Release();
+  if (!keep_records) hw::FreeSlots();
+}
+FLASHMEM const Record* SlotRecord(uint8_t s, const uint8_t** packed) {
+  if (packed) *packed = nullptr;
+  if (s >= kSlots || !hw::slot[s] || !hw::rec[s].filled) return nullptr;
+  if (packed) *packed = hw::slot[s];
+  return &hw::rec[s];
+}
+
+#ifdef BUSCAP_CONSOLE
 // ---- console ---------------------------------------------------------------------
 FLASHMEM void Console(char c) {
   using namespace hw;
@@ -564,6 +594,8 @@ FLASHMEM void Console(char c) {
     default: break;
   }
 }
+
+#endif  // BUSCAP_CONSOLE
 
 }  // namespace BusCap
 
