@@ -48,6 +48,12 @@ constexpr int kPointMv = 1200;
 constexpr int kLineChars = 21;  // 128 px of 6 px characters
 constexpr int kOutputs = 8;
 
+// Counter statuses that mean "nothing to count": silence, or below what the gate
+// can count. TOO_QUIET, LOST, UNSTABLE etc. say there is a signal.
+inline bool IsSilentStatus(ScopeFreq::Status st) {
+  return st == ScopeFreq::Status::NO_SIGNAL || st == ScopeFreq::Status::TOO_FEW;
+}
+
 inline OscTune::Reading ToReading(const ScopeFreq::Result &r) {
   const bool ok = r.status == ScopeFreq::Status::OK && r.cents_sigma < kMaxSigmaCents;
   return OscTune::Reading{ok, ok ? r.hz : 0.0};
@@ -130,11 +136,12 @@ class Averager {
  public:
   enum class Out : uint8_t { MORE, READING, BAD };
 
-  void Reset() { n_ = 0; total_ = 0; bad_run_ = 0; }
+  void Reset() { n_ = 0; total_ = 0; bad_run_ = 0; only_silent_ = true; }
 
   Out Add(const ScopeFreq::Result &r) {
     ++total_;
     const OscTune::Reading rd = ToReading(r);
+    if (rd.ok || !IsSilentStatus(r.status)) only_silent_ = false;
     if (!rd.ok || !(rd.hz > 0)) {
       n_ = 0;
       if (++bad_run_ >= 3) return Fail();
@@ -163,10 +170,11 @@ class Averager {
   const OscTune::Reading &reading() const { return mean_; }
 
  private:
-  Out Fail() { mean_ = OscTune::Reading{false, 0.0}; Reset(); return Out::BAD; }
+  Out Fail() { const bool sil = only_silent_; mean_ = OscTune::Reading{false, 0.0, sil}; Reset(); return Out::BAD; }
   double hz_[kWindow] = {};
   OscTune::Reading mean_ = {false, 0.0};
   int n_ = 0, total_ = 0, bad_run_ = 0;
+  bool only_silent_ = true;  // every result since Reset was a silent status
 };
 
 inline char OutLetter(int label) {

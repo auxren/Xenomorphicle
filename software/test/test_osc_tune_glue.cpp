@@ -200,6 +200,58 @@ static PointRun RunPoint(SimCounter &c, double gate_ms = 100) {
 
 static double centsOff(double f, double ref) { return 1200.0 * std::log2(f / ref); }
 
+// Run + the real Averager, no pacer: a perfect 1 octave per point oscillator
+// above point 2; the points below it behave as the mode says.
+enum class Low { SILENT, JITTERY, QUIET, TOO_FEW, ONE_DROPOUT };
+static OscTune::Outcome RunThroughAverager(Low mode, OscTune::Phase *ph) {
+  uint16_t plain[OscTune::kPoints];
+  for (int k = 0; k < OscTune::kPoints; ++k) plain[k] = (uint16_t)(1000 + 6000 * k);
+  OscTune::Run run; run.Start(plain, OscTune::Scale::V1_2);
+  Averager avg; bool flip = false; int guard = 0, reads_here = 0; int last_code = -1;
+  while ((run.phase() == OscTune::Phase::SCAN || run.phase() == OscTune::Phase::CONVERGE) && ++guard < 5000) {
+    const int code = run.Next().code;
+    if (code != last_code) { last_code = code; reads_here = 0; avg.Reset(); }
+    const double p = ((double)code - 1000.0) / 6000.0;
+    avg.Reset();
+    Averager::Out o = Averager::Out::MORE;
+    int n = 0;
+    while (o == Averager::Out::MORE && ++n < 20) {
+      ScopeFreq::Result r = result(ScopeFreq::Status::OK, 110.0 * std::pow(2.0, p), 0.3);
+      if (p < 1.5) {
+        flip = !flip;
+        switch (mode) {
+          case Low::SILENT: r = result(ScopeFreq::Status::NO_SIGNAL, 0, 0); break;
+          case Low::TOO_FEW: r = result(ScopeFreq::Status::TOO_FEW, 0, 0); break;
+          case Low::QUIET: r = result(ScopeFreq::Status::TOO_QUIET, 0, 0); break;
+          case Low::JITTERY: r.hz *= std::pow(2.0, (flip ? 1 : -1) * 3.0 / 1200.0); break;
+          case Low::ONE_DROPOUT:
+            if (reads_here == 1) r = result(ScopeFreq::Status::NO_SIGNAL, 0, 0);
+            break;
+        }
+      }
+      o = avg.Add(r);
+    }
+    ++reads_here;
+    run.OnReading(avg.reading());
+  }
+  *ph = run.phase();
+  return run.outcome();
+}
+
+static void test_low_hint_through_the_averager() {
+  OscTune::Phase ph;
+  OscTune::Outcome o = RunThroughAverager(Low::SILENT, &ph);
+  CHECK(ph == OscTune::Phase::DONE && o.first == 2 && o.low_lost);       // silence: hint
+  o = RunThroughAverager(Low::TOO_FEW, &ph);
+  CHECK(ph == OscTune::Phase::DONE && o.first == 2 && o.low_lost);       // below the gate's floor: hint
+  o = RunThroughAverager(Low::JITTERY, &ph);
+  CHECK(ph == OscTune::Phase::DONE && o.first == 2 && !o.low_lost);      // present but unsteady: none
+  o = RunThroughAverager(Low::QUIET, &ph);
+  CHECK(ph == OscTune::Phase::DONE && o.first == 2 && !o.low_lost);      // present but too quiet: none
+  o = RunThroughAverager(Low::ONE_DROPOUT, &ph);
+  CHECK(!o.low_lost);                                                    // a dropout in a signal: none
+}
+
 static void test_low_hint_text() {
   OscTune::Outcome o = {};
   CHECK(!LowHintLine(o, 0) && !LowHintLine(o, 1));
@@ -275,6 +327,9 @@ static void test_noisy_point_beyond_tolerance_is_not_ok() {
   // just inside the tolerance passes: +-1.4 cents is a 2.8 cent spread
   SimCounter d; d.noise_cents = 1.4;
   CHECK(RunPoint(d).reading.ok);
+  // just over the bound: +-1.6 cents is a 3.2 cent spread and fails
+  SimCounter f; f.noise_cents = 1.6;
+  CHECK(!RunPoint(f).reading.ok);
   // a 2.5 cent spread (a healthy p95 case, over the old 2 cents) passes too
   SimCounter e; e.noise_cents = 1.25;
   CHECK(RunPoint(e).reading.ok);
@@ -448,6 +503,7 @@ int main() {
   test_pacer_survives_millis_wrap();
   test_constants_are_consistent();
   test_low_hint_text();
+  test_low_hint_through_the_averager();
   test_settled_point_gives_the_mean();
   test_drifting_then_settled_gives_the_settled_mean();
   test_old_single_reading_fails_the_drift_test();

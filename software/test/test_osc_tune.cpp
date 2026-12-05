@@ -32,7 +32,7 @@ struct Sim {
     ++reads;
     const double p = Point(code);
     const double v = Volts(code);
-    if (p < vmin || p > vmax || (silent_after >= 0 && reads > silent_after)) return Reading{false, 0};
+    if (p < vmin || p > vmax || (silent_after >= 0 && reads > silent_after)) return Reading{false, 0, true};
     if (drop_from >= 0 && reads >= drop_from && reads < drop_from + drop_n) return Reading{false, 0};
     if (stuck) return Reading{true, f0};
     if (stuck_point >= 0 && std::fabs(p - stuck_point) < 0.6)

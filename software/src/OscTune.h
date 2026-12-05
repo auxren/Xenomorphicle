@@ -38,7 +38,10 @@ enum class Scale : uint8_t { V1 = 1, V1_2 = 2 };
 enum class Phase : uint8_t { IDLE, SCAN, CONVERGE, DONE, FAILED };
 enum class Fail : uint8_t { NONE, NO_RANGE, NO_SIGNAL, NO_CONVERGE, ABORTED };
 
-struct Reading { bool ok; double hz; };
+// silent: only meaningful when !ok; true when the glue saw nothing but silence
+// (no crossings, or too low for the gate) and no sign of a signal, as opposed to
+// an unstable, too quiet or timed-out reading.
+struct Reading { bool ok; double hz; bool silent = false; };
 struct Request { uint16_t code; };
 struct Outcome {
   Fail fail;
@@ -84,6 +87,9 @@ class Run {
   void OnScan(const Reading &r) {
     if (!r.ok || !(r.hz > 0)) {
       bad_ = true;
+      // Silent only when the very first read at the point was: a signal that
+      // read fine and then dropped out is not "below the floor".
+      if (reads_ == 0 && r.silent) nosig_[pt_] = true;
     } else {
       if (reads_ == 0 || r.hz < lo_) lo_ = r.hz;
       if (reads_ == 0 || r.hz > hi_) hi_ = r.hz;
@@ -91,7 +97,6 @@ class Run {
     }
     ++reads_;
     if (!bad_ && reads_ < kScanReads) return;  // more readings at this point
-    if (bad_) nosig_[pt_] = true;
     if (!bad_) {
       usable_[pt_] = ScopeFreq::kCentsPerOctave * ScopeFreq::Log2(hi_ / lo_) <= kScanSpreadCents;
       scan_log_[pt_] = ScopeFreq::Log2(sum_ / reads_);
@@ -207,7 +212,7 @@ class Run {
 
   uint16_t plain_[kPoints] = {};
   bool usable_[kPoints] = {};
-  bool nosig_[kPoints] = {};  // SCAN: the point gave a not-ok reading
+  bool nosig_[kPoints] = {};  // SCAN: the point's reading was silent (no signal at all)
   double scan_log_[kPoints] = {};
   Outcome out_ = {};
   Phase phase_ = Phase::IDLE;
