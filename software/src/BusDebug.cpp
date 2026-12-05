@@ -17,6 +17,9 @@ FLASHMEM int SendTestFrame(bool note_on) {
   return OC::PresetBus::SendRawFrame(TestFrame(note_on), kTestFrameLen);
 }
 
+FLASHMEM void SetMidiPauseMs(uint32_t ms) { OC::PresetBus::SetMidiPauseMs(ms); }
+FLASHMEM uint32_t MidiPauseMs() { return OC::PresetBus::MidiPauseMs(); }
+
 FLASHMEM bool CaptureArm() { return BusCap::AppArm(); }
 FLASHMEM bool CaptureArmed() { return BusCap::IsArmed(); }
 FLASHMEM void CaptureDisarm(bool keep_records) { BusCap::AppDisarm(keep_records); }

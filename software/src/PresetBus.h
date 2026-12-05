@@ -89,6 +89,12 @@ bool BroadcastQueued();
 // 2026-09-10 257e freeze in the 200e_bus_protocol repo). Back up first.
 int SendRawFrame(const uint8_t *bytes, uint8_t n);
 
+// Bus-MIDI pause after an arbitration loss (BusRelease.h kAlfPauseChoicesMs;
+// default 200 ms; any other value is replaced by the default). The Debug app
+// sets it, at boot too (its RestoreAppData). Touches nothing else on the bus.
+void SetMidiPauseMs(uint32_t ms);
+uint32_t MidiPauseMs();
+
 // WPM / preset-manager presence: probed as a master ACK test on address
 // 0x50 every few seconds when the bus is quiet. Hot plug/unplug is normal.
 bool WpmPresent();

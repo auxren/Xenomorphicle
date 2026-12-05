@@ -19,6 +19,10 @@ void Read(Snapshot* s);
 // 2 NAK, 4 arbitration lost / timeout (an ALF bumps AlfSeq()), 5 FIFO error.
 int SendTestFrame(bool note_on);
 
+// Bus-MIDI pause after an ALF in ms (PresetBus owns it; BusRelease.h choices).
+void SetMidiPauseMs(uint32_t ms);
+uint32_t MidiPauseMs();
+
 // The bus capture (BusCapture.h), armed for an ALF. Disarmed is the boot state:
 // no clocks, DMA, timer or heap. CaptureArm() false = refused (see BusCap).
 bool CaptureArm();

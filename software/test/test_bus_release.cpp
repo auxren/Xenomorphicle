@@ -196,10 +196,41 @@ static void test_clear_to_stop_gives_up() {
 
 static void test_alf_pause() {
   uint32_t seed = 7;
-  for (int i = 0; i < 200; ++i) {
-    const uint32_t ms = AlfPauseMs(seed);
-    CHECK(ms >= kAlfPauseMs && ms < kAlfPauseMs + kBackoffMinMs + kBackoffSpanMs);
+  CHECK(kAlfPauseDefaultMs == 200 && kAlfPauseChoicesMs[kAlfPauseDefaultIdx] == 200);
+  for (int c = 0; c < kAlfPauseChoices; ++c) {
+    const uint32_t base = kAlfPauseChoicesMs[c];
+    for (int i = 0; i < 200; ++i) {
+      const uint32_t ms = AlfPauseMs(seed, base);
+      CHECK(ms >= base + kBackoffMinMs && ms < base + kBackoffMinMs + kBackoffSpanMs);
+    }
   }
+  // the window math at the default: held for the pause, then clear, across millis() wrap
+  Window w;
+  const uint32_t t0 = 0xFFFFFF00u;
+  w.Start(t0, AlfPauseMs(seed, kAlfPauseDefaultMs));
+  CHECK(w.Active(t0 + 150));
+  CHECK(w.Active(t0 + 199));
+  CHECK(!w.Active(t0 + 200 + kBackoffMinMs + kBackoffSpanMs));
+  CHECK(!w.Active(t0 + 5));   // len cleared itself
+  // backoff stays small against the pause
+  CHECK(kBackoffMinMs + kBackoffSpanMs <= kAlfPauseDefaultMs / 10);
+}
+
+// Choice mapping and the Debug app's app-data nibble.
+static void test_alf_pause_choices() {
+  CHECK(AlfPauseMsForIdx(0) == 50 && AlfPauseMsForIdx(4) == 1500);
+  CHECK(AlfPauseMsForIdx(200) == 1500);                       // clamped
+  CHECK(AlfPauseIdxClamp(-3) == 0 && AlfPauseIdxClamp(2) == 2 && AlfPauseIdxClamp(9) == 4);
+  for (uint8_t i = 0; i < kAlfPauseChoices; ++i) {
+    CHECK(AlfPauseIdxForMs(AlfPauseMsForIdx(i)) == i);
+    CHECK(AlfPauseIdxFromStore(AlfPauseStore(i)) == i);
+    CHECK(AlfPauseStore(i) >= 1 && AlfPauseStore(i) <= 0x0F);  // fits the high nibble of the gap byte
+  }
+  CHECK(AlfPauseIdxForMs(0) == kAlfPauseDefaultIdx && AlfPauseIdxForMs(123) == kAlfPauseDefaultIdx);
+  CHECK(AlfPauseIdxFromStore(0) == kAlfPauseDefaultIdx);      // an older save: default
+  CHECK(AlfPauseIdxFromStore(6) == kAlfPauseDefaultIdx && AlfPauseIdxFromStore(15) == kAlfPauseDefaultIdx);
+  // the old gap byte (0 or 1, high nibble 0) must still decode to a valid gap and the default pause
+  for (uint8_t g = 0; g < 2; ++g) CHECK((g & 0x0F) == g && AlfPauseIdxFromStore(g >> 4) == kAlfPauseDefaultIdx);
 }
 
 // Review c6036e99 (High): a C8051 receiver stretches SCL at the ACK slot.
@@ -243,6 +274,7 @@ int main() {
   test_clear_to_stop_clean_bus();
   test_clear_to_stop_gives_up();
   test_alf_pause();
+  test_alf_pause_choices();
   test_window();
   test_stop_is_a_real_stop();
   test_release_does_nothing_on_free_sda();

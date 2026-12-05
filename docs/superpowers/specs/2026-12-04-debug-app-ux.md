@@ -123,20 +123,26 @@ Exact placement:
 
 ## 5. ALF page (settings: output and capture)
 
-Focus: encL turn moves focus between the two fields (OUT, CAPTURE). encR turn changes the focused
-value. Focused VALUE is inverted: `invertRect(vx-1, y-1, len*6+1, 9)`, vx=84, y = row y.
+Focus: encL turn moves focus between the three fields (OUT, MIDI PAUSE, CAPTURE). encR turn changes the
+focused value. Focused VALUE is inverted: `invertRect(vx-1, y-1, len*6+1, 9)`, value right-aligned to x=126.
 
 ```
-y=12  ALF OUT     [H]
-y=20  5 V 1 ms PULSE
+y=12  ALF OUT 5V 1MS  [H]
+y=20  MIDI PAUSE  [200 ms]
 y=28  CAPTURE     [ARMED]
 y=36  LAST  ALF
 y=44  AGE 12s HOLD 120mV
 ```
-- Row 12: label `ALF OUT` at x=0; value right-aligned to x=126 (7 cols max): `OFF`, `A`..`H` (turn order: OFF, A, B ... H, wraps).
+- Row 12: label `ALF OUT 5V 1MS` (14 cols) at x=0; value right-aligned to x=126 (3 cols max): `OFF`, `A`..`H` (turn order: OFF, A, B ... H, wraps).
   Default `H` (per spec). Changing it writes the new output immediately; the old output returns to 0 V.
-- Row 20: static line `5 V 1 ms PULSE` at x=0 when an output is chosen; with OFF print
-  `NO PULSE OUTPUT` (worded, not blank). Not focusable.
+  The 5 V 1 ms pulse description lives in the label (it replaced the static row-20 line); `OFF` is the worded no-pulse state.
+- Row 20: label `MIDI PAUSE`, value `50 ms` / `100 ms` / `200 ms` / `500 ms` / `1500 ms` (7 cols max). How long bus MIDI
+  is held after an ALF (arbitration loss) before the cut frame is resent. Default `200 ms` (it was a fixed 1.5 s; a
+  CSR early ACK cuts ~2% of frames and 1.5 s was an audible hung note). Turn stops at both ends (no wrap), applies
+  at once, touches only bus MIDI (not SAVE/RECALL/query/broadcast). Persisted in the Debug app data (high nibble of
+  the gap byte: choice+1, 0 = not stored = 200 ms) and loaded into PresetBus at boot by RestoreAppData, whether or
+  not the Debug app is ever opened. PresetBus owns the value (`SetMidiPauseMs` / `MidiPauseMs`). A 2-9 ms random
+  backoff is still added on top (it de-synchronises two masters that lost to each other at the same instant).
 - Row 28: label `CAPTURE` at x=0; value at x=84 shows the actual STATE: `OFF`, `ARMED`, `FROZEN`.
   Turn: OFF <-> ARMED only. While FROZEN a turn does nothing (a turn must not discard evidence);
   the footer Y `REARM` is the only way out of FROZEN.
@@ -241,7 +247,7 @@ HIGH
 - Y label must only be shown when Y does something (`REARM` only when FROZEN; `CLEAR` only in DONE; `START` only in IDLE).
 - A turn must never commit or discard: the capture row ignores turns while FROZEN; REARM is a labelled press.
 - Hold-to-start must use the deliberate read and a self-timed 1.0 s; the starting press must not stop the test.
-- Inversion only on focused field values (ALF rows 12/28, TEST rows 12/20/28). No other `invertRect`.
+- Inversion only on focused field values (ALF rows 12/20/28, TEST rows 12/20/28). No other `invertRect`.
 
 MEDIUM
 - All states worded: `ALF OFF`, `CAP OFF/ARMED/FROZEN`, `NO PULSE OUTPUT`, `LAST NONE YET`, `HOLD NONE`, `FAIL RATE NONE YET`, `COMPLETE/STOPPED`.
