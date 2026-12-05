@@ -123,6 +123,7 @@ uint8_t LastVersionAddr();                            // address of the last 0x1
 uint16_t FwVersionFrames();                           // count of ALL 0x13 frames seen since boot (identical re-announcements included)
 int SendPollDone();                                   // raw POLL_DONE frame: 0 ok, <0 not sent
 int SendRemoteEnable();                               // raw REMOTE_ENABLE (0x16) frame: 0 ok, <0 not sent. Manual action only (XyChord.h)
+int SendRemoteDisable();                              // raw REMOTE_DISABLE (0x17) frame: 0 ok, <0 not sent (XyChord.h)
 bool MasterBusyForChord();                            // BACKUP/RESTORE/QUERY job or console '=' read in flight
 void FwCardPush(uint8_t b);                           // next image byte
 int  FwCardCommit(uint32_t len, uint32_t crc32);      // verify + write FWCARD.BIN + arm: 0 ok
@@ -315,6 +316,7 @@ inline uint8_t LastVersionAddr() { return 0; }
 inline uint16_t FwVersionFrames() { return 0; }
 inline int SendPollDone() { return -1; }
 inline int SendRemoteEnable() { return -1; }
+inline int SendRemoteDisable() { return -1; }
 inline bool MasterBusyForChord() { return false; }
 inline void FwCardPush(uint8_t) {}
 inline int  FwCardCommit(uint32_t, uint32_t) { return -1; }

@@ -1286,8 +1286,8 @@ FLASHMEM __attribute__((noinline)) static bool FwCardScreenDraw() {
 #endif
 
 #if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
-// X+Y panel chord (XyChord.h): hold both for 600 ms to send POLL_DONE then
-// REMOTE_ENABLE on the 200e bus. Reads the raw panel pins and never touches the
+// X+Y panel chord (XyChord.h): hold both for 600 ms to toggle all remotes on
+// the 200e bus: POLL_DONE then REMOTE_ENABLE, or (next hold) POLL_DONE then REMOTE_DISABLE. Reads the raw panel pins and never touches the
 // UI event queue, so every app still sees X and Y exactly as before. Inactive
 // while Quadrants is the active app (X+Y is its Audio Setup shortcut) and
 // whenever the app switcher / screensaver is up. Deliberate manual action:
@@ -1310,7 +1310,11 @@ FLASHMEM __attribute__((noinline)) static void XyChordPump() {
     xy_chord.Sent(now, a, OC::PresetBus::SendPollDone());
   else if (a == XyChord::SEND_REMOTE_ENABLE)
     xy_chord.Sent(now, a, OC::PresetBus::SendRemoteEnable());
-  if (xy_chord.TakeLogged()) Serial.println("chord: X+Y poll-done + remote-enable sent");
+  else if (a == XyChord::SEND_REMOTE_DISABLE)
+    xy_chord.Sent(now, a, OC::PresetBus::SendRemoteDisable());
+  if (xy_chord.TakeLogged())
+    Serial.println(xy_chord.RemoteOn() ? "chord: X+Y poll-done + remote-enable sent"
+                                       : "chord: X+Y poll-done + remote-disable sent");
   if (was_msg != xy_chord.MessageActive(now) || xy_chord.MessageActive(now)) MENU_REDRAW = 1;
 }
 

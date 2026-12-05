@@ -1,16 +1,24 @@
 #ifndef XYCHORD_H_
 #define XYCHORD_H_
 // ---------------------------------------------------------------------------
-// Front-panel chord X+Y (held together kHoldMs): send the 200e bus "polling
-// complete" frame (0x14), then ~kGapMs later the "remote enable" frame (0x16),
-// so modules come up when the Xeno was already powered over USB before the
-// case was switched on (a module acts on bus SAVE/RECALL/BACKUP only after a
-// 0x14 since ITS boot, and its remote stays off until a 0x16).
+// Front-panel chord X+Y (held together kHoldMs), a TOGGLE for all remotes.
+// Enable leg: send the 200e bus "polling complete" frame (0x14), then ~kGapMs
+// later the "remote enable" frame (0x16), so modules come up when the Xeno was
+// already powered over USB before the case was switched on (a module acts on
+// bus SAVE/RECALL/BACKUP only after a 0x14 since ITS boot, and its remote stays
+// off until a 0x16). Disable leg: the same 0x14 first, then ~kGapMs later the
+// "remote disable" general call (0x17): a module that has not seen a 0x14 since
+// its own boot ignores a bare 0x17 (bench 2026-12-05, 272e). The tracker remembers (RAM only) the last direction it
+// actually put on the wire, boots as "off/unknown" so the first hold after
+// boot enables, and each further hold alternates. A refused or failed send
+// leaves the remembered state, so the next hold retries the same direction.
 //
 // DELIBERATE MANUAL ACTION. Remote-enable makes a module restore its saved
 // preset, and can switch on modules whose remote the user turned off at the
 // panel. That is why the firmware never sends 0x16 on its own (see
 // PresetBus.cpp, pump_boot_poll) and why this needs a 600 ms two-button hold.
+// (The disable leg is harmless by comparison but shares the same gesture; its
+// 0x14 is what makes a freshly booted module honor the 0x17.)
 //
 // Pure logic: no hardware, no bus, no heap, no graphics. Main.cpp feeds it the
 // raw button state and the refusal conditions, performs the sends the tracker
@@ -22,7 +30,8 @@
 //
 // Flow, per hold:  both down kHoldMs -> check refusals -> ask for POLL_DONE
 // (retry every kRetryMs, up to kMaxTries, bus busy = not sent) -> kGapMs after
-// it went out -> ask for REMOTE_ENABLE (same retries) -> message.
+// it went out -> ask for REMOTE_ENABLE (ON leg) or REMOTE_DISABLE (OFF leg),
+// same retries -> message. If only the poll went out, the message says so.
 // One hold fires once; either button released re-arms.
 // ---------------------------------------------------------------------------
 #include <stdint.h>
@@ -37,13 +46,14 @@ static constexpr uint8_t  kMaxTries = 12;     // ~3 s per frame, then give up
 static constexpr uint32_t kMsgMs    = 2000;   // how long the message stays up
 static constexpr int kCols = 21;
 
-enum Action : uint8_t { NONE, SEND_POLL_DONE, SEND_REMOTE_ENABLE };
+enum Action : uint8_t { NONE, SEND_POLL_DONE, SEND_REMOTE_ENABLE, SEND_REMOTE_DISABLE };
 
 enum Refusal : uint8_t { OK = 0, FW_CARD, CAL_RUN, MASTER_BUSY };
 
 enum Msg : uint8_t {
   MSG_NONE, MSG_SENT, MSG_BUS_BUSY, MSG_PARTIAL,
   MSG_REF_FW, MSG_REF_CAL, MSG_REF_MASTER,
+  MSG_OFF_SENT,
 };
 
 struct Inputs {
@@ -72,7 +82,8 @@ class Tracker {
         if (now_ms - down_ms_ < kHoldMs) return NONE;
         fired_ = true;
         if (in.refusal != OK) { show(refusal_msg(in.refusal), now_ms); stage_ = IDLE; return NONE; }
-        stage_ = POLL; tries_ = 0; first_ = true;
+        tries_ = 0; first_ = true;
+        stage_ = POLL;
         return want(now_ms, SEND_POLL_DONE);
       case POLL:
         if (in.refusal != OK) { show(refusal_msg(in.refusal), now_ms); stage_ = IDLE; return NONE; }
@@ -82,8 +93,12 @@ class Tracker {
         stage_ = REMOTE; tries_ = 0; first_ = true;
         // fallthrough
       case REMOTE:
-        if (in.refusal != OK) { show(MSG_PARTIAL, now_ms); stage_ = IDLE; return NONE; }
-        return want(now_ms, SEND_REMOTE_ENABLE);
+        if (in.refusal != OK) {
+          // the poll went out, the remote frame did not
+          show(MSG_PARTIAL, now_ms);
+          stage_ = IDLE; return NONE;
+        }
+        return want(now_ms, remote_on_ ? SEND_REMOTE_DISABLE : SEND_REMOTE_ENABLE);
       default:
         return NONE;
     }
@@ -95,21 +110,27 @@ class Tracker {
       if (err == 0) { stage_ = GAP; gap_ms_ = now_ms; }
       else if (++tries_ >= kMaxTries) { show(MSG_BUS_BUSY, now_ms); stage_ = IDLE; }
     } else if (a == SEND_REMOTE_ENABLE && stage_ == REMOTE) {
-      if (err == 0) { show(MSG_SENT, now_ms); logged_ = true; stage_ = IDLE; }
+      if (err == 0) { show(MSG_SENT, now_ms); logged_ = true; remote_on_ = true; stage_ = IDLE; }
+      else if (++tries_ >= kMaxTries) { show(MSG_PARTIAL, now_ms); stage_ = IDLE; }
+    } else if (a == SEND_REMOTE_DISABLE && stage_ == REMOTE) {
+      if (err == 0) { show(MSG_OFF_SENT, now_ms); logged_ = true; remote_on_ = false; stage_ = IDLE; }
       else if (++tries_ >= kMaxTries) { show(MSG_PARTIAL, now_ms); stage_ = IDLE; }
     }
   }
 
   bool MessageActive(uint32_t now_ms) const { return msg_ != MSG_NONE && now_ms - msg_ms_ < kMsgMs; }
   Msg Message() const { return msg_; }
-  // True once after both frames went out (the Serial line).
+  // True once after the leg's frame(s) went out (the Serial line; see RemoteOn()).
   bool TakeLogged() { const bool l = logged_; logged_ = false; return l; }
+  // Last remote state actually commanded: true = enabled, false = off/unknown (boot).
+  bool RemoteOn() const { return remote_on_; }
   bool Busy() const { return stage_ == POLL || stage_ == GAP || stage_ == REMOTE; }
 
   void Rows(char out[2][kCols + 1]) const {
     out[0][0] = out[1][0] = 0;
     switch (msg_) {
-      case MSG_SENT:       cp(out[0], "REMOTE ENABLE SENT"); cp(out[1], "Poll done + remote on"); break;
+      case MSG_SENT:       cp(out[0], "REMOTE ON"); cp(out[1], "ALL MODULES"); break;
+      case MSG_OFF_SENT:   cp(out[0], "REMOTE OFF"); cp(out[1], "ALL MODULES"); break;
       case MSG_BUS_BUSY:   cp(out[0], "NOT SENT: bus busy"); cp(out[1], "poll done not sent"); break;
       case MSG_PARTIAL:    cp(out[0], "REMOTE NOT SENT"); cp(out[1], "poll done sent only"); break;
       case MSG_REF_FW:     cp(out[0], "NOT SENT"); cp(out[1], "firmware card mode"); break;
@@ -122,7 +143,7 @@ class Tracker {
  private:
   enum Stage : uint8_t { IDLE, WAIT_HOLD, POLL, GAP, REMOTE };
   Stage stage_ = IDLE;
-  bool fired_ = false, first_ = true, logged_ = false;
+  bool fired_ = false, first_ = true, logged_ = false, remote_on_ = false;
   uint8_t tries_ = 0;
   uint32_t down_ms_ = 0, gap_ms_ = 0, try_ms_ = 0, msg_ms_ = 0;
   Msg msg_ = MSG_NONE;

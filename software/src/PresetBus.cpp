@@ -2000,6 +2000,11 @@ FLASHMEM int SendPollDone() { return SendRawFrame(kPollDone, sizeof(kPollDone));
 static constexpr uint8_t kRemoteEnable[] = { 0x04, 0x00, 0x22, 0x16, 0xFF };
 FLASHMEM int SendRemoteEnable() { return SendRawFrame(kRemoteEnable, sizeof(kRemoteEnable)); }
 
+// "Remote disable" (0x17, general call): the X+Y chord's second press. Bench
+// 2026-12-05: every module obeys it except the 272e (ignores it for now).
+static constexpr uint8_t kRemoteDisable[] = { 0x04, 0x00, 0x22, 0x17, 0xFF };
+FLASHMEM int SendRemoteDisable() { return SendRawFrame(kRemoteDisable, sizeof(kRemoteDisable)); }
+
 // True while a master BACKUP/RESTORE/QUERY job owns the bus, or a console '='
 // 259e/251e read (the MOD_XFER client) has a job in flight.
 FLASHMEM bool MasterBusyForChord() {
