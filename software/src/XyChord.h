@@ -12,7 +12,7 @@
 // boot enables, and each further hold alternates. A refused or failed send
 // leaves the remembered state, so the next hold retries the same direction.
 // (Bench 2026-12-05: every module obeys 0x17 except the 272e, which ignores
-// it until its firmware is fixed, hence "272E: ?" on the OFF message.)
+// it until its firmware is fixed, hence "ALL BUT 272E (?)" on the OFF message (<= 20 cols: the box text starts at x=6).)
 //
 // DELIBERATE MANUAL ACTION. Remote-enable makes a module restore its saved
 // preset, and can switch on modules whose remote the user turned off at the
@@ -131,7 +131,7 @@ class Tracker {
     out[0][0] = out[1][0] = 0;
     switch (msg_) {
       case MSG_SENT:       cp(out[0], "REMOTE ON"); cp(out[1], "ALL MODULES"); break;
-      case MSG_OFF_SENT:   cp(out[0], "REMOTE OFF"); cp(out[1], "ALL MODULES (272E: ?)"); break;
+      case MSG_OFF_SENT:   cp(out[0], "REMOTE OFF"); cp(out[1], "ALL BUT 272E (?)"); break;
       case MSG_OFF_BUSY:   cp(out[0], "NOT SENT: bus busy"); cp(out[1], "remote off not sent"); break;
       case MSG_BUS_BUSY:   cp(out[0], "NOT SENT: bus busy"); cp(out[1], "poll done not sent"); break;
       case MSG_PARTIAL:    cp(out[0], "REMOTE NOT SENT"); cp(out[1], "poll done sent only"); break;

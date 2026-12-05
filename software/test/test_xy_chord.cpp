@@ -170,7 +170,7 @@ static void toggle_alternates() {
   CHECK(a.order[2] == 3 && a.n == 3);
   CHECK(a.t.Message() == MSG_OFF_SENT && a.t.TakeLogged());
   char rows[2][kCols + 1]; a.t.Rows(rows);
-  CHECK(!strcmp(rows[0], "REMOTE OFF") && !strcmp(rows[1], "ALL MODULES (272E: ?)"));
+  CHECK(!strcmp(rows[0], "REMOTE OFF") && !strcmp(rows[1], "ALL BUT 272E (?)"));
   CHECK(strlen(rows[1]) <= (size_t)kCols);
   Again(a, 10000);                          // 3rd: enable again, poll-done first
   CHECK(a.polls == 2 && a.remotes == 2 && a.disables == 1 && a.t.RemoteOn());

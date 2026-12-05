@@ -208,7 +208,7 @@ complete" frame (`04 00 22 14 FF`), then about 300 ms later the "remote enable"
 frame (`04 00 22 16 FF`, general call), shows `REMOTE ON / ALL MODULES` for 2 s
 and prints `chord: X+Y poll-done + remote-enable sent` on the console. The next
 hold turns them all OFF with the "remote disable" general call alone
-(`04 00 22 17 FF`, no poll-done), shows `REMOTE OFF / ALL MODULES (272E: ?)`
+(`04 00 22 17 FF`, no poll-done), shows `REMOTE OFF / ALL BUT 272E (?)`
 (the 272e ignores remote-disable for now) and prints `chord: X+Y remote-disable
 sent`; each further hold alternates. The Xeno remembers the last state it
 actually sent (RAM only; after a reboot the next hold is an ON), so a refused or
