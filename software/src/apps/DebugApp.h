@@ -3,7 +3,8 @@
 // Debug: a window on the 200e bus, for chasing the ALF / stuck-bus faults.
 //
 //   BUS   the bus counters and the two pad levels, live.
-//   ALF   which output gets a 1 ms 5 V pulse on every ALF (for a scope), and
+//   ALF   which output gets a 1 ms 5 V pulse on every ALF (for a scope), the
+//         bus-MIDI pause after an ALF (a real setting, applied at boot), and
 //         the bus capture: arm, the last record's cause / age / holder level.
 //   TEST  hold Y for 1 s to send 100 / 500 / 2500 general-call frames at a
 //         fixed gap, counting how many fail. Any press stops it.
@@ -23,12 +24,13 @@
 // ---------------------------------------------------------------------------
 
 #include "../BusDebug.h"
+#include "../BusRelease.h"
 #include "../DebugTestSender.h"
 
 namespace DebugAppNS {
 
 enum Page : uint8_t { PAGE_BUS, PAGE_ALF, PAGE_TEST, PAGE_COUNT };
-enum AlfField : uint8_t { ALF_OUT, ALF_CAP, ALF_FIELDS };
+enum AlfField : uint8_t { ALF_OUT, ALF_PAUSE, ALF_CAP, ALF_FIELDS };
 enum TestField : uint8_t { T_COUNT, T_GAP, T_AUTO, T_FIELDS };
 
 constexpr uint8_t kOutFirst = 1, kOutLast = 8;   // 0 = off, 1..8 = A..H
@@ -41,7 +43,7 @@ constexpr uint32_t kRefusedMs = 2000;
 
 OC_APP_CLASS(AppDebug, TWOCCS("DB"), "Debug", "Debug") {
 public:
-  // out, count_idx, gap_idx, auto_arm
+  // out, count_idx, gap_idx (low nibble) + MIDI pause (high nibble), auto_arm
   OC_APP_INTERFACE_DECLARE(AppDebug, 4);
 
 protected:
@@ -52,6 +54,7 @@ private:
   // settings (persisted)
   volatile uint8_t out_ = DebugAppNS::kDefaultOut;   // ISR reads it
   DebugTest::Config cfg_;
+  uint8_t pause_idx_ = BusRelease::kAlfPauseDefaultIdx;   // into BusRelease::kAlfPauseChoicesMs
 
   // UI state
   uint8_t page_ = DebugAppNS::PAGE_BUS;
@@ -81,6 +84,7 @@ private:
   uint32_t swallow_up_ms_ = 0;
 
   void ForceScaling();
+  void ApplyPause();
   void Suspend();
   void Resume();
   void Rearm();
@@ -129,9 +133,13 @@ FLASHMEM void AppDebug::ForceScaling() {
   io.set_tune_optout(0xFFu);
 }
 
+FLASHMEM void AppDebug::ApplyPause() { BusDebug::SetMidiPauseMs(BusRelease::AlfPauseMsForIdx(pause_idx_)); }
+
 FLASHMEM void AppDebug::Init() {
   out_ = DebugAppNS::kDefaultOut;
   cfg_ = DebugTest::Config();
+  pause_idx_ = BusRelease::kAlfPauseDefaultIdx;
+  ApplyPause();
   page_ = DebugAppNS::PAGE_BUS;
   focus_ = 0;
   sender_.Configure(cfg_);
@@ -141,7 +149,7 @@ FLASHMEM void AppDebug::Init() {
 FLASHMEM size_t AppDebug::SaveAppData(util::StreamBufferWriter &stream_buffer) const {
   stream_buffer.Write<uint8_t>(uint8_t(out_));
   stream_buffer.Write<uint8_t>(cfg_.count_idx);
-  stream_buffer.Write<uint8_t>(cfg_.gap_idx);
+  stream_buffer.Write<uint8_t>(uint8_t(cfg_.gap_idx | (BusRelease::AlfPauseStore(pause_idx_) << 4)));
   stream_buffer.Write<uint8_t>(cfg_.auto_arm ? 1 : 0);
   return stream_buffer.overflow() ? 0 : stream_buffer.written();
 }
@@ -153,7 +161,10 @@ FLASHMEM size_t AppDebug::RestoreAppData(util::StreamBufferReader &stream_buffer
   const uint8_t a = stream_buffer.Read<uint8_t>();
   out_ = o <= DebugAppNS::kOutLast ? o : DebugAppNS::kDefaultOut;
   (void)c;   // COUNT is never restored: every entry starts at the 100 default
-  cfg_.gap_idx = g < 2 ? g : 0;
+  const uint8_t gi = g & 0x0F;
+  cfg_.gap_idx = gi < 2 ? gi : 0;
+  pause_idx_ = BusRelease::AlfPauseIdxFromStore(g >> 4);   // 0 (an older save) = 200 ms
+  ApplyPause();   // PresetBus owns the value; this runs at boot whether or not the app is opened
   cfg_.auto_arm = a != 0;
   sender_.Configure(cfg_);
   return stream_buffer.underflow() ? 0 : stream_buffer.read();
@@ -315,7 +326,10 @@ FLASHMEM void AppDebug::HandleEncoderEvent(const UI::Event &event) {
     if (event.control == OC::CONTROL_ENCODER_L) {
       focus_ = (focus_ + (v > 0 ? 1 : ALF_FIELDS - 1)) % ALF_FIELDS;
     } else if (event.control == OC::CONTROL_ENCODER_R) {
-      if (focus_ == ALF_OUT) {
+      if (focus_ == ALF_PAUSE) {
+        pause_idx_ = BusRelease::AlfPauseIdxClamp(int(pause_idx_) + (v > 0 ? 1 : -1));   // stops at the ends
+        ApplyPause();
+      } else if (focus_ == ALF_OUT) {
         int o = int(out_) + (v > 0 ? 1 : -1);
         if (o < 0) o = kOutLast;
         if (o > kOutLast) o = 0;
@@ -441,9 +455,10 @@ FLASHMEM void AppDebug::DrawBus() const {
 FLASHMEM void AppDebug::DrawAlf() const {
   using namespace DebugAppNS;
   char o[2] = {char('A' + out_ - 1), 0};
-  Field(12, "ALF OUT", out_ ? o : "OFF", focus_ == ALF_OUT);
-  graphics.setPrintPos(0, 20);
-  graphics.print(out_ ? "5 V 1 ms PULSE" : "NO PULSE OUTPUT");
+  Field(12, "ALF OUT 5V 1MS", out_ ? o : "OFF", focus_ == ALF_OUT);
+  char mp[8];
+  snprintf(mp, sizeof(mp), "%lu ms", (unsigned long)BusRelease::AlfPauseMsForIdx(pause_idx_));
+  Field(20, "MIDI PAUSE", mp, focus_ == ALF_PAUSE);
   const bool refused = int32_t(millis() - refused_until_ms_) < 0;
   Field(28, "CAPTURE", Frozen() ? "FROZEN" : CapArmed() ? "ARMED" : refused ? "REFUSED" : "OFF",
         focus_ == ALF_CAP);

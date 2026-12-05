@@ -103,13 +103,37 @@ ClearResult ClearToStop(Pins &p) {
   }
 }
 
-// After an arbitration loss, keep bus MIDI off for 1.5 s: a 259e that just
-// mis-parsed a cut frame as a command (slot exchange, flash write) ignores the
-// bus for about a second, and anything sent meanwhile lands in a stale ring.
+// After an arbitration loss, keep bus MIDI off for a pause (default 200 ms,
+// runtime setting, choices below): a 259e that just mis-parsed a cut frame as
+// a command (slot exchange, flash write) may ignore the bus for a while, and
+// anything sent meanwhile lands in a stale ring. It was a fixed 1.5 s until
+// the 2026-12-05 bench: a CSR early ACK cuts ~2% of bus-MIDI frames, and 1.5 s
+// of silence was an audible hung note about once per ALF while the 128-entry
+// TX ring filled. The cut frame stays at the ring head (pump_midi_tx pops only
+// on success), so it is the first one sent when the pause ends.
 // Bus MIDI only: queries, broadcasts, the X+Y chord, Cal Routine and master
 // jobs keep the short Backoff() (their give-up budgets are 1-3 s).
-static constexpr uint32_t kAlfPauseMs = 1500;
-inline uint32_t AlfPauseMs(uint32_t &seed);
+static constexpr uint32_t kAlfPauseChoicesMs[] = {50, 100, 200, 500, 1500};
+static constexpr uint8_t kAlfPauseChoices = 5;
+static constexpr uint8_t kAlfPauseDefaultIdx = 2;
+static constexpr uint32_t kAlfPauseDefaultMs = 200;
+
+inline uint8_t AlfPauseIdxClamp(int i) {
+  return uint8_t(i < 0 ? 0 : i >= kAlfPauseChoices ? kAlfPauseChoices - 1 : i);
+}
+inline uint32_t AlfPauseMsForIdx(uint8_t idx) { return kAlfPauseChoicesMs[AlfPauseIdxClamp(idx)]; }
+// Not one of the choices (never stored by us): the default.
+inline uint8_t AlfPauseIdxForMs(uint32_t ms) {
+  for (uint8_t i = 0; i < kAlfPauseChoices; ++i)
+    if (kAlfPauseChoicesMs[i] == ms) return i;
+  return kAlfPauseDefaultIdx;
+}
+// App-data nibble: idx + 1, 0 = "never stored" (an older save) = default.
+inline uint8_t AlfPauseStore(uint8_t idx) { return uint8_t(AlfPauseIdxClamp(idx) + 1); }
+inline uint8_t AlfPauseIdxFromStore(uint8_t nib) {
+  return (nib >= 1 && nib <= kAlfPauseChoices) ? uint8_t(nib - 1) : kAlfPauseDefaultIdx;
+}
+inline uint32_t AlfPauseMs(uint32_t &seed, uint32_t base_ms);
 
 inline bool GapOk(uint32_t now_us, uint32_t last_stop_us) {
   return last_stop_us == 0 || uint32_t(now_us - last_stop_us) >= kStopGapUs;
@@ -135,7 +159,10 @@ inline uint32_t Backoff(uint32_t &state) {
   return kBackoffMinMs + x % kBackoffSpanMs;
 }
 
-inline uint32_t AlfPauseMs(uint32_t &seed) { return kAlfPauseMs + Backoff(seed); }
+// The Backoff (2..9 ms) stays on top of the pause: it de-synchronises two
+// masters that lost to each other at the same instant, so they do not retry
+// in lockstep. At 200 ms it is at most 4.5%, noise next to the pause.
+inline uint32_t AlfPauseMs(uint32_t &seed, uint32_t base_ms) { return base_ms + Backoff(seed); }
 
 // Stale LPI2C master FIFO-error flag (MSR bit 12, write-1-to-clear).
 // Diagnostic only (no behaviour change): etx() counts how often a stale FEF is

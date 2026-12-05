@@ -264,6 +264,30 @@ static void test_promote_across_wraparound() {
   CHECK(ring.pending() == 0);
 }
 
+// ALF pause (PresetBus pump_midi_tx): a frame that lost arbitration is only
+// peeked, never popped, so while the pause holds the ring (and newer traffic
+// piles up behind it) the cut frame stays the head and is the first one sent.
+static void test_cut_frame_stays_head_through_pause() {
+  ring.reset();
+  ring.push(0x90, 60, 0);          // the note-off that gets cut (note-on with vel 0)
+  ring.push(0x90, 64, 100);
+  uint32_t head = 0;
+  CHECK(ring.peek(head));          // attempt 1 -> arbitration lost, no pop
+  const uint32_t cut = head;
+  for (int i = 0; i < 40; ++i) {   // the pause: traffic keeps arriving, retries are gated
+    ring.push(0xB0, 1, uint8_t(i));
+    ring.push(0x90, uint8_t(70 + (i & 7)), uint8_t(i & 1 ? 0 : 90));
+    ring.push(0x90, 60, 0);        // even the same note again must not touch the head
+    uint32_t v = 0;
+    CHECK(ring.peek(v) && v == cut);
+  }
+  ring.push(CLOCK, 0, 0);          // a tick may jump ahead of it (by design) ...
+  ring.promote_realtime();
+  uint32_t v = 0;
+  ring.peek(v); CHECK((v & 0xFF) == CLOCK); ring.pop();
+  ring.peek(v); CHECK(v == cut);   // ... but the cut frame is next, before every other note
+}
+
 int main() {
   test_promote_brings_oldest_realtime_to_head();
   test_promote_preserves_note_on_off_order();
@@ -279,6 +303,7 @@ int main() {
   test_overflow_only_for_events();
   test_wraparound();
   test_drain_order_after_merge();
+  test_cut_frame_stays_head_through_pause();
   printf("test_miditxring: %d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;
 }
