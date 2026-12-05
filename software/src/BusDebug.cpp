@@ -11,17 +11,17 @@
 
 namespace BusDebug {
 
-void Read(Snapshot* s) { OC::PresetBus::DebugSnapshot(s); }
+FLASHMEM void Read(Snapshot* s) { OC::PresetBus::DebugSnapshot(s); }
 
-int SendTestFrame(bool note_on) {
+FLASHMEM int SendTestFrame(bool note_on) {
   return OC::PresetBus::SendRawFrame(TestFrame(note_on), kTestFrameLen);
 }
 
-bool CaptureArm() { return BusCap::AppArm(); }
-bool CaptureArmed() { return BusCap::IsArmed(); }
-void CaptureDisarm(bool keep_records) { BusCap::AppDisarm(keep_records); }
+FLASHMEM bool CaptureArm() { return BusCap::AppArm(); }
+FLASHMEM bool CaptureArmed() { return BusCap::IsArmed(); }
+FLASHMEM void CaptureDisarm(bool keep_records) { BusCap::AppDisarm(keep_records); }
 
-void LastCapture(CaptureInfo* c, bool with_holder) {
+FLASHMEM void LastCapture(CaptureInfo* c, bool with_holder) {
   *c = CaptureInfo{BusCap::IsArmed(), false, BusCap::kCauseNone, 0, kNoHolder, 0};
   const BusCap::Record* best = nullptr;
   const uint8_t* best_packed = nullptr;

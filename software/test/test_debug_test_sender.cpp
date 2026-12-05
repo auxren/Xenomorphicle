@@ -95,7 +95,12 @@ int main() {
     CHECK(s.state() == kDone && !s.stopped());
     CHECK(r.ok == 20 && r.alf == 20 && r.unsent == 20 && r.other == 40);
     CHECK(r.OnWire() == 80 && r.Attempts() == 100 && r.Failures() == 60);
-    CHECK(s.Poll(t, false, false) == kNone);            // done sends nothing
+    CHECK(s.Poll(t - 250, false, false) == kNone);      // closing note-off not due yet
+    CHECK(s.Poll(t, false, false) == kSendOff);         // the closing note-off, after an unsent frame
+    s.OnResult(0, t);
+    CHECK(s.Poll(t + 1000, false, false) == kNone);     // and only one
+    CHECK(!s.ClosePending());
+    CHECK(s.results().Attempts() == 100);               // it is not counted
     CHECK(s.elapsed_ms(t + 99999) == s.elapsed_ms(t));  // elapsed freezes
     CHECK(RateHundredths(r.Failures(), r.OnWire()) == 7500);
     s.Clear();
@@ -129,13 +134,21 @@ int main() {
     CHECK(s.state() == kRunning);
     t += 4000;
     s.Poll(t, false, false);                            // released
-    Kind k = s.Poll(t + 10, false, false);
-    if (k != kNone) s.OnResult(0, t + 10);
+    Kind k = s.Poll(t + 30, false, false);              // up for 30 ms: armed
+    if (k != kNone) s.OnResult(0, t + 30);
     uint32_t sent = s.results().Attempts();
-    CHECK(s.Poll(t + 20, false, true) == kNone);        // any button, e.g. an encoder push
+    CHECK(s.Poll(t + 40, false, true) == kNone);        // any button, e.g. an encoder push
     CHECK(s.state() == kDone && s.stopped());
     CHECK(s.results().Attempts() == sent);
-    CHECK(s.Poll(t + 5000, false, false) == kNone);     // nothing more goes out
+    CHECK(s.ClosePending());
+    CHECK(s.Poll(t + 50, false, false) == kNone);       // closing note-off due 20 ms after the stop
+    CHECK(s.Poll(t + 60, false, false) == kSendOff);
+    s.OnResult(-1, t + 60);                             // bus busy: retried, bounded
+    int tries = 1;
+    for (uint32_t u = t + 100; u < t + 5000; u += 10) {
+      if (s.Poll(u, false, false) == kSendOff) { ++tries; s.OnResult(4, u); }
+    }
+    CHECK(tries == kCloseTries && !s.ClosePending());
     s.OnResult(0, t + 5000);                            // a late result is ignored
     CHECK(s.results().Attempts() == sent);
   }
@@ -147,8 +160,53 @@ int main() {
     s.Poll(t + 20, false, true);
     CHECK(s.state() == kRunning);
     s.Poll(t + 30, false, false);
-    s.Poll(t + 40, false, true);
+    s.Poll(t + 40, false, true);                        // only 10 ms up: not armed, no stop
+    CHECK(s.state() == kRunning);
+    s.Poll(t + 50, false, false);
+    s.Poll(t + 80, false, false);
+    s.Poll(t + 90, false, true);
     CHECK(s.state() == kDone && s.stopped());
+  }
+  {   // contact bounce as the starting Y is let go must not stop the run (I3)
+    Sender s; s.Configure(Cfg(1, 0, false));
+    uint32_t t = StartIt(s);
+    bool y = false;
+    for (int i = 0; i < 20; ++i, t += 1) {              // 1 ms polls, chattering for 20 ms
+      y = !y;
+      Kind k = s.Poll(t, y, y);
+      if (k != kNone) s.OnResult(0, t);
+    }
+    CHECK(s.state() == kRunning);
+    for (int i = 0; i < 40; ++i, t += 1) s.Poll(t, false, false);   // clean release
+    CHECK(s.state() == kRunning);
+    s.Poll(t, false, true);                             // a real press now stops it
+    CHECK(s.state() == kDone && s.stopped());
+  }
+  {   // a run that ends after a note-on closes with a note-off (I2): odd attempts
+    Sender s; s.Configure(Cfg(1, 0, false));
+    uint32_t t = StartIt(s);
+    Kind k = s.Poll(t, true, true);
+    CHECK(k == kSendOn);
+    s.OnResult(0, t);
+    CHECK(s.ClosePending());                            // running: Suspend must close it
+    s.Poll(t + 5, false, false);
+    s.Poll(t + 40, false, false);
+    s.Poll(t + 50, false, true);                        // stop after one note-on
+    CHECK(s.state() == kDone && s.results().Attempts() == 1);
+    CHECK(s.Poll(t + 80, false, false) == kSendOff);
+    s.OnResult(0, t + 80);
+    CHECK(!s.ClosePending());
+    s.Clear();
+    CHECK(s.state() == kIdle);
+  }
+  {   // Clear waits for the closing note-off
+    Sender s; s.Configure(Cfg(0, 1, false));
+    uint32_t t = StartIt(s);
+    s.Poll(t, true, true); s.OnResult(0, t);
+    s.Poll(t + 40, false, false); s.Poll(t + 70, false, false); s.Poll(t + 80, false, true);
+    CHECK(s.state() == kDone);
+    s.Clear();
+    CHECK(s.state() == kDone);
   }
 
   // a result outstanding when stopped, and Abort (Suspend)
@@ -157,7 +215,9 @@ int main() {
     uint32_t t = StartIt(s);
     Kind k = s.Poll(t, false, false);
     CHECK(k == kSendOn);                                // a frame is out, result owed
+    CHECK(s.ClosePending());
     s.Abort();
+    CHECK(!s.ClosePending());
     CHECK(s.state() == kIdle && s.results().Attempts() == 0 && !s.stopped());
     s.OnResult(0, t + 20);
     CHECK(s.results().Attempts() == 0);
@@ -192,6 +252,10 @@ int main() {
     }
     CHECK(sends >= 2 && sends <= 3);                    // 500 ms / 250 ms across the wrap
   }
+
+  // the pulse level is 5.000 V in pitch units (I1): 1536 units = 1.2 V
+  CHECK(kPulseUnits == 6400);
+  CHECK(UnitsForMv(1200) == 1536 && UnitsForMv(0) == 0 && UnitsForMv(10000) == 12800);
 
   // text
   {

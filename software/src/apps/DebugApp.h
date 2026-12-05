@@ -57,6 +57,7 @@ private:
   uint8_t page_ = DebugAppNS::PAGE_BUS;
   uint8_t focus_ = 0;
   bool suspended_ = true;
+  volatile bool active_ = false;   // ISR: pulse only between Resume and Suspend
 
   // ISR side
   BusDebug::AlfPulse pulse_;
@@ -101,16 +102,18 @@ private:
 // ---------------------------------------------------------------------------
 void AppDebug::Process(OC::IOFrame *f) {
   frame_ = f;
-  const bool high = pulse_.Tick(BusDebug::AlfSeq(), micros());
+  // Not while suspended: the app menu leaves this ISR running after SUSPEND.
+  const bool high = active_ && pulse_.Tick(BusDebug::AlfSeq(), micros());
   const uint8_t sel = out_;
-  // 5 V = 5 * 1536 pitch units at 1 V/oct (ForceScaling); 0 on every other
-  // output. Frame slots are DAC channels, as in LinnStrumentApp.
-  static const DAC_CHANNEL chan[DAC_CHANNEL_COUNT] = {
+  // 5.000 V = DebugTest::kPulseUnits (6400: 1536 units are 1.2 V on this
+  // hardware) at 1 V/oct (ForceScaling); 0 on every other output. Frame slots
+  // are DAC channels, as in LinnStrumentApp.
+  const DAC_CHANNEL chan[DAC_CHANNEL_COUNT] = {
     DAC_CHANNEL_A, DAC_CHANNEL_B, DAC_CHANNEL_C, DAC_CHANNEL_D,
     DAC_CHANNEL_E, DAC_CHANNEL_F, DAC_CHANNEL_G, DAC_CHANNEL_H,
   };
   for (int ch = 0; ch < DAC_CHANNEL_COUNT; ++ch)
-    f->outputs.set_pitch_value(chan[ch], (high && sel == ch + 1) ? 5 * (12 << 7) : 0);
+    f->outputs.set_pitch_value(chan[ch], (high && sel == ch + 1) ? DebugTest::kPulseUnits : 0);
 }
 
 FLASHMEM void AppDebug::ForceScaling() {
@@ -162,6 +165,7 @@ FLASHMEM void AppDebug::Resume() {
   swallow_ = false;
   __disable_irq();
   pulse_.Reset(BusDebug::AlfSeq());   // events from before never pulse
+  active_ = true;
   __enable_irq();
   seen_seq_ = BusDebug::AlfSeq();
   flash_until_ms_ = 0;
@@ -171,10 +175,21 @@ FLASHMEM void AppDebug::Resume() {
   focus_ = 0;
 }
 
-// The menu exit turns the app ISR off BEFORE this arrives (OC_apps.cpp), so
-// zero the frame and push it to the DACs here, as LinnStrumentApp does.
+// Opening the app menu sends this while the app ISR still runs until the menu
+// exits (active_ gates the pulse); the exit turns it off. Zero the frame and
+// push it to the DACs here, as LinnStrumentApp does.
 FLASHMEM void AppDebug::Suspend() {
   suspended_ = true;
+  active_ = false;
+  // A run in progress leaves a note-on held on line A unless it is released:
+  // one bounded attempt series, loop context, before the capture goes.
+  if (sender_.ClosePending()) {
+    for (int i = 0; i < DebugTest::kCloseTries; ++i) {
+      const int rc = BusDebug::SendTestFrame(false);
+      if (rc != -1 && rc != 4) break;
+      delay(20);
+    }
+  }
   sender_.Abort();
   BusDebug::CaptureDisarm(false);   // frees the heap the firmware-card loader needs
   __disable_irq();

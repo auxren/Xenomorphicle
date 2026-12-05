@@ -93,7 +93,7 @@ static uint32_t alf_clean = 0, alf_limbo_n = 0;
 // addr7: the address given to Wire.beginTransmission() (0 = general call),
 // only so that the bus capture can record the frame; it changes nothing sent.
 // The BusCap calls are a byte compare each unless a capture is armed
-// (BusCapture.h), and compile to nothing outside the console build.
+// (BusCapture.h), in every T41 PRESET_BUS build (the Debug app arms it).
 static uint8_t etx(const uint8_t *f = nullptr, uint8_t n = 0, uint8_t addr7 = 0) {
   EtxStats &e = etx_stats;
   if (LPI2C1_MSR & LPI2C_MSR_BBF) e.bbf_at_entry++;

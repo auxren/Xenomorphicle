@@ -153,7 +153,7 @@ void FASTRUN CORE_timer_ISR() {
   // profiler's max above is wiped every 16384 ticks
   const uint32_t rt_entry = ARM_DWT_CYCCNT;
   OC::RT::CoreIsrEntry(rt_entry);
-  // Bus capture (console build only, else empty): one byte compare unless a
+  // Bus capture (every T41 PRESET_BUS build): one byte compare unless a
   // capture has triggered; then it stops the sampling timer when the
   // post-trigger time is up, so the stop never waits for the main loop.
   BusCap::Poll();

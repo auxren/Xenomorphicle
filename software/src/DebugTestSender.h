@@ -20,6 +20,17 @@ namespace DebugTest {
 constexpr uint32_t kHoldMs = 1000;                 // hold Y this long to start
 constexpr uint16_t kCounts[3] = {100, 500, 2500};
 constexpr uint16_t kGapsMs[2] = {1500, 250};
+constexpr uint32_t kReleaseMs = 25;                // all buttons up this long before a press can stop
+constexpr uint8_t kCloseTries = 5;                 // closing note-off attempts
+constexpr uint32_t kCloseRetryMs = 50;
+
+// The ALF pulse level, in pitch units. On this hardware 1536 units reach the
+// jack as 1.2 V (the calibration table steps 1.2 V per entry), so volts are
+// mv * 1536 / 1200, not mv * 1.536.
+constexpr int32_t kUnitsPerVolt12 = 1536;          // per 1.2 V
+constexpr int32_t UnitsForMv(int32_t mv) { return mv * kUnitsPerVolt12 / 1200; }
+constexpr int32_t kPulseUnits = UnitsForMv(5000);  // 5.000 V
+static_assert(kPulseUnits == 6400, "the ALF pulse is 5 V = 6400 units");
 
 struct Config {
   uint8_t count_idx = 2;   // into kCounts
@@ -38,7 +49,7 @@ enum Kind : uint8_t { kNone, kArm, kSendOn, kSendOff };
 struct Results {
   uint32_t ok = 0, alf = 0, other = 0, unsent = 0;
   uint32_t OnWire() const { return ok + alf + other; }
-  uint32_t Attempts() const { return OnWire() + unsent; }
+  DT_COLD uint32_t Attempts() const { return OnWire() + unsent; }
   uint32_t Failures() const { return alf + other; }
 };
 
@@ -48,7 +59,10 @@ class Sender {
   State state() const { return state_; }
   const Results& results() const { return res_; }
   const Config& config() const { return cfg_; }
-  bool stopped() const { return stopped_; }          // DONE by a press, not by count
+  bool stopped() const { return stopped_; }
+  // A closing note-off is still owed (a run just ended, or is running): the
+  // last note-on must not be left held on the bus.
+  bool ClosePending() const { return closing_ || state_ == kRunning; }          // DONE by a press, not by count
   uint32_t total() const { return total_; }
   uint32_t elapsed_ms(uint32_t now) const {
     return (state_ == kDone ? end_ms_ : now) - start_ms_;
@@ -77,20 +91,38 @@ class Sender {
         if (now - hold_ms_ >= kHoldMs) return Begin(now);
         return kNone;
       case kRunning:
-        if (!any_down) released_ = true;
-        else if (released_) { Finish(now, true); return kNone; }   // any press stops
+        // Armed only after every button has read up for kReleaseMs without a
+        // break: the pins are raw, and the starting Y bounces as it is let go.
+        if (!any_down) {
+          if (!up_valid_) { up_valid_ = true; up_since_ = now; }
+          if (now - up_since_ >= kReleaseMs) released_ = true;
+        } else {
+          up_valid_ = false;
+          if (released_) { Finish(now, true); return kNone; }   // any press stops
+        }
         if (arm_pending_) { arm_pending_ = false; return kArm; }
         if (awaiting_result_) return kNone;
         if (int32_t(now - next_due_) < 0) return kNone;
         awaiting_result_ = true;
         return (res_.Attempts() & 1) ? kSendOff : kSendOn;       // on, off, on, ...
       case kDone:
+        if (closing_ && !awaiting_result_ && int32_t(now - close_next_) >= 0) {
+          awaiting_result_ = true;
+          return kSendOff;
+        }
         return kNone;
     }
     return kNone;
   }
 
   DT_COLD void OnResult(int rc, uint32_t now) {
+    if (state_ == kDone && closing_ && awaiting_result_) {
+      awaiting_result_ = false;
+      // not sent (-1) or lost (4): the bus was busy, try again a few times
+      if ((rc == -1 || rc == 4) && ++close_tries_ < kCloseTries) close_next_ = now + kCloseRetryMs;
+      else closing_ = false;
+      return;
+    }
     if (state_ != kRunning || !awaiting_result_) return;
     awaiting_result_ = false;
     if (rc == 0) ++res_.ok;
@@ -104,9 +136,13 @@ class Sender {
   }
 
   // Suspend, or the app is leaving: stop, forget the result.
-  void Abort() { state_ = kIdle; stopped_ = false; res_ = Results(); y_seen_up_ = false; awaiting_result_ = false; }
-  // Y on a finished result.
-  void Clear() { if (state_ == kDone) Abort(); }
+  // The app sends the closing note-off itself first if ClosePending().
+  DT_COLD void Abort() {
+    state_ = kIdle; stopped_ = false; res_ = Results(); y_seen_up_ = false;
+    awaiting_result_ = false; closing_ = false;
+  }
+  // Y on a finished result; waits for the closing note-off (well under a second).
+  DT_COLD void Clear() { if (state_ == kDone && !closing_) Abort(); }
 
  private:
   DT_COLD Kind Begin(uint32_t now) {
@@ -117,6 +153,8 @@ class Sender {
     start_ms_ = now;
     next_due_ = now;
     released_ = false;              // the Y that started it is still down
+    up_valid_ = false;
+    closing_ = false;
     awaiting_result_ = false;
     arm_pending_ = cfg_.auto_arm;
     return kNone;
@@ -126,14 +164,18 @@ class Sender {
     stopped_ = by_press;
     end_ms_ = now;
     awaiting_result_ = false;
+    closing_ = true;                // one note-off, whatever went out last
+    close_tries_ = 0;
+    close_next_ = now + 20;
   }
 
   Config cfg_;
   Results res_;
   State state_ = kIdle;
   bool stopped_ = false, y_seen_up_ = false, released_ = false;
-  bool awaiting_result_ = false, arm_pending_ = false;
-  uint32_t total_ = 0, start_ms_ = 0, end_ms_ = 0, hold_ms_ = 0, next_due_ = 0;
+  bool awaiting_result_ = false, arm_pending_ = false, up_valid_ = false, closing_ = false;
+  uint8_t close_tries_ = 0;
+  uint32_t up_since_ = 0, close_next_ = 0, total_ = 0, start_ms_ = 0, end_ms_ = 0, hold_ms_ = 0, next_due_ = 0;
 };
 
 // ---- text ---------------------------------------------------------------------

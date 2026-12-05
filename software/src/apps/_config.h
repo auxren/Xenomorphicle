@@ -216,8 +216,8 @@ static_assert(decltype(app_container)::TotalAppDataStorageSize() < AppData::kApp
 // since the switcher is the only route between apps, a build that booted into
 // one would open on SYSTEM with the running app simply not listed.
 //
-// The maximal roster (every ENABLE_APP_* at once) is 33 today, one past
-// kMaxApps: Cal Routine was the 32nd and LinnStrument is the 33rd. No env
+// The maximal roster (every ENABLE_APP_* at once) is 34 today, two past
+// kMaxApps: Cal Routine was the 32nd, LinnStrument the 33rd, Debug the 34th. No env
 // builds it -- LinnStrument is T41_audio only, and that roster fits -- but
 // enabling every app, or uncommenting Passencore, needs kMaxApps raised first.
 // Fail the build rather than ship a silently invisible app.
