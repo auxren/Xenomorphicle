@@ -4,17 +4,21 @@
 // console dumps. Spec: docs/superpowers/specs/2026-12-04-bus-capture-design.md.
 // Pure parts and the dump format: BusCapCore.h. Hardware: BusCapture.cpp.
 //
-// Console builds only (PRINT_DEBUG): without a serial console there is nothing
-// to arm it or read it with, so every other build compiles the hooks to nothing.
-// Disarmed (the state at every boot) nothing here has touched a register and
-// no memory is held; the hooks are one byte compare each.
+// Compiled into every T41 PRESET_BUS build (BUSCAP_ENABLED). Only the '~'
+// console and its Serial output are console-only (BUSCAP_CONSOLE, PRINT_DEBUG).
+// An app arms it through BusDebug (BusDebug.h) and reads the records with
+// SlotRecord(). Disarmed (the state at every boot) nothing here has touched a
+// register and no memory is held; the hooks are one byte compare each.
 #pragma once
 #include <stdint.h>
 
 #include "BusCapCore.h"
 
-#if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS) && defined(PRINT_DEBUG)
+#if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
 #define BUSCAP_ENABLED 1
+#if defined(PRINT_DEBUG)
+#define BUSCAP_CONSOLE 1
+#endif
 #endif
 
 namespace BusCap {
@@ -59,8 +63,24 @@ inline void Service() {
   if (__builtin_expect(g_phase != kIdle, 0)) ServiceSlow();
 }
 
+// App API (main loop only; all of it is FLASHMEM, none of it is a hot path).
+// Arm: take the hardware and start the ring for an ALF (and the recovery after
+// it). false = refused (hardware busy, no memory, no DMA channel). Arming again
+// while armed restarts the ring and discards nothing the app has not read.
+bool AppArm();
+bool IsArmed();   // the ring is acquired (any phase but idle)
+// Disarm: stop and give the hardware and the ring memory back. keep_records
+// false also frees the two record slots, so nothing at all is held (the state
+// at boot).
+void AppDisarm(bool keep_records);
+// A frozen record and its packed samples (Unpack, kPackedBytes each); null if
+// the slot is empty (slot 0 = ALF / OWNTX / MANUAL, 1 = the RECOVER after an ALF).
+const Record* SlotRecord(uint8_t slot, const uint8_t** packed);
+
+#ifdef BUSCAP_CONSOLE
 // Console: one of a o t x s d (p is the pad read, in PresetBus.cpp).
 void Console(char c);
+#endif
 
 #else
 
@@ -69,6 +89,10 @@ inline void Trigger(Cause) {}
 inline void TxStart(uint8_t, const uint8_t*, uint8_t) {}
 inline void TxEnd() {}
 inline void Service() {}
+inline bool AppArm() { return false; }
+inline bool IsArmed() { return false; }
+inline void AppDisarm(bool) {}
+inline const Record* SlotRecord(uint8_t, const uint8_t** packed) { if (packed) *packed = nullptr; return nullptr; }
 
 #endif
 

@@ -5,6 +5,12 @@ namespace menu = OC::menu;
 // file before OC_app_folders.h, so the assert cannot wait for that one.
 #include "../OC_app_folders.h"
 
+// The Debug app (bus counters, ALF pulse, capture, frame test) needs the bus
+// and its capture: every T41 PRESET_BUS build.
+#if defined(ARDUINO_TEENSY41) && defined(PRESET_BUS)
+#define ENABLE_APP_DEBUG
+#endif
+
 // Quadrants is the applet host on this hardware. The old 2-up host, which
 // drew two applets side by side on the four-button panel, was deleted in the
 // 2026-09-13 hard fork: it only ever built for non-T4.1 targets this fork no
@@ -71,6 +77,9 @@ namespace menu = OC::menu;
 #endif
 #ifdef ENABLE_APP_LINNSTRUMENT
 #include "LinnStrumentApp.h"
+#endif
+#ifdef ENABLE_APP_DEBUG
+#include "DebugApp.h"
 #endif
 #include "Backup.h"
 #include "SETTINGS.h"
@@ -192,6 +201,10 @@ static DMAMEM AppContainer<void // this space intentionally left blank
 #ifdef ENABLE_APP_LINNSTRUMENT
   , AppLinnStrument
 #endif
+  // After LinnStrument, so no app moved (the switcher files apps by position).
+#ifdef ENABLE_APP_DEBUG
+  , AppDebug
+#endif
 > app_container;
 
 static_assert(decltype(app_container)::TotalAppDataStorageSize() < AppData::kAppDataSize,
@@ -203,8 +216,8 @@ static_assert(decltype(app_container)::TotalAppDataStorageSize() < AppData::kApp
 // since the switcher is the only route between apps, a build that booted into
 // one would open on SYSTEM with the running app simply not listed.
 //
-// The maximal roster (every ENABLE_APP_* at once) is 33 today, one past
-// kMaxApps: Cal Routine was the 32nd and LinnStrument is the 33rd. No env
+// The maximal roster (every ENABLE_APP_* at once) is 34 today, two past
+// kMaxApps: Cal Routine was the 32nd, LinnStrument the 33rd, Debug the 34th. No env
 // builds it -- LinnStrument is T41_audio only, and that roster fits -- but
 // enabling every app, or uncommenting Passencore, needs kMaxApps raised first.
 // Fail the build rather than ship a silently invisible app.

@@ -59,7 +59,9 @@ invocation. If you are scripting a screen, either drive it inside ONE session
 on screen before you chord at it.
 
 Capture is triggered by the DEFAULT branch of the console's command switch, so
-the capture byte must be one the firmware does not recognise. '~' is used here.
+the capture byte must be one the firmware does not recognise. '`' is used here
+(it was '~' until the bus capture took '~' as its console prefix, 2026-12-04;
+the '~' token in --keys scripts is host-side syntax and is unchanged).
 Do not substitute a letter without checking Main.cpp: 'C' and 'F' are
 destructive (arm-and-confirm), 'f' starts a file transfer that then eats the
 next 11 bytes as a header, and 'A' eats the next two as an app index.
@@ -81,7 +83,7 @@ PRESS_CHARS = set("lrabzxy") | set("LRABZXY") | set("[]-+")
 
 FRAME_BYTES = 1024          # 128x64 / 8, the panel's framebuffer
 FRAME_HEXCHARS = FRAME_BYTES * 2
-CAPTURE_BYTE = b"~"         # must NOT be a command the firmware knows
+CAPTURE_BYTE = b"`"         # must NOT be a command the firmware knows ('~' is now the bus-capture prefix)
 
 
 class Panel:

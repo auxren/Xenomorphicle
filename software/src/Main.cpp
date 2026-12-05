@@ -153,7 +153,7 @@ void FASTRUN CORE_timer_ISR() {
   // profiler's max above is wiped every 16384 ticks
   const uint32_t rt_entry = ARM_DWT_CYCCNT;
   OC::RT::CoreIsrEntry(rt_entry);
-  // Bus capture (console build only, else empty): one byte compare unless a
+  // Bus capture (every T41 PRESET_BUS build): one byte compare unless a
   // capture has triggered; then it stops the sampling timer when the
   // post-trigger time is up, so the stop never waits for the main loop.
   BusCap::Poll();
@@ -432,7 +432,7 @@ FLASHMEM static void ConsolePress(char which) {
 }
 #endif
 
-#ifdef BUSCAP_ENABLED
+#ifdef BUSCAP_CONSOLE
 // Console '~': the 200e bus capture (BusCapture.h, docs/bench-console.md).
 // '~' then one letter: a arm for an arbitration loss (and the recovery after
 // it), o arm for our next transmit, t trigger now, x disarm, s status, d dump
@@ -2032,7 +2032,7 @@ FLASHMEM __attribute__((noinline)) void loop() {
         // meter's d/Q prompts, the 259e arguments) must see every byte, '%' included.
         if (FreqConsoleByte(cmd)) continue;
 #endif
-#ifdef BUSCAP_ENABLED
+#ifdef BUSCAP_CONSOLE
         // '~' (200e bus capture): ~a ~o ~t ~x ~s ~d ~p. Last in the chain.
         if (BusCapConsoleByte(cmd)) continue;
 #endif
@@ -2046,7 +2046,7 @@ FLASHMEM __attribute__((noinline)) void loop() {
             Serial.println("X force 16 ADC capture re-aligns at varied trigger phases (ADC,REALIGN,count=n)");
             Serial.println("j<key> press the panel: l r a b z x y tap, capitals hold, [ ] encL, - + encR");
             Serial.println("%r frequency counter reading (SFREQ,...)  %c+0012.3 clock ppm  %cx clear  %gf/%gs gate");
-#ifdef BUSCAP_ENABLED
+#ifdef BUSCAP_CONSOLE
             Serial.println("~a arm bus capture on ALF  ~o on our next transmit  ~t trigger now  ~x disarm  ~s status  ~d dump  ~p pads");
 #endif
 #endif

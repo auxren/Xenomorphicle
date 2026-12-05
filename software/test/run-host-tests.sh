@@ -153,6 +153,8 @@ suite test_scope_fmt
 suite test_fwcard_screen
 suite test_xy_chord
 suite test_buscap_core
+suite test_bus_debug
+suite test_debug_test_sender
 suite test_bus_release
 suite test_bus_thru_defaults
 suite test_etx_stale_fef
