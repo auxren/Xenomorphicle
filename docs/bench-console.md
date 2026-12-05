@@ -200,20 +200,27 @@ of them.
 | `F` | **erase ALL LittleFS files** — presets, config, CRASH.LOG, everything |
 | `Z` | **reboot into HalfKay** so a host can flash — stops playing (see "Flashing headlessly") |
 
-## Front-panel chord: X+Y sends poll-done + remote-enable
+## Front-panel chord: X+Y toggles all remotes
 
-Hold the **X and Y** panel buttons together for 600 ms. The Xeno sends the 200e
-bus "polling complete" frame (`04 00 22 14 FF`), then about 300 ms later the
-"remote enable" frame (`04 00 22 16 FF`, general call), shows `REMOTE ENABLE SENT`
-for 2 s and prints `chord: X+Y poll-done + remote-enable sent` on the console.
-Use it when the Xeno was already powered over USB before the case was switched
-on: modules act on bus SAVE/RECALL/BACKUP only after a poll-done since their own
-boot, and their remote stays off until a remote-enable. (The Xeno itself sends a
-poll-done only once, 8 s after its own boot, and never a remote-enable.)
+Hold the **X and Y** panel buttons together for 600 ms. The first hold after
+boot turns every module's remote ON: the Xeno sends the 200e bus "polling
+complete" frame (`04 00 22 14 FF`), then about 300 ms later the "remote enable"
+frame (`04 00 22 16 FF`, general call), shows `REMOTE ON / ALL MODULES` for 2 s
+and prints `chord: X+Y poll-done + remote-enable sent` on the console. The next
+hold turns them all OFF with the "remote disable" general call alone
+(`04 00 22 17 FF`, no poll-done), shows `REMOTE OFF / ALL MODULES (272E: ?)`
+(the 272e ignores remote-disable for now) and prints `chord: X+Y remote-disable
+sent`; each further hold alternates. The Xeno remembers the last state it
+actually sent (RAM only; after a reboot the next hold is an ON), so a refused or
+failed send does not flip it. Use ON when the Xeno was already powered over USB
+before the case was switched on: modules act on bus SAVE/RECALL/BACKUP only
+after a poll-done since their own boot, and their remote stays off until a
+remote-enable. (The Xeno itself sends a poll-done only once, 8 s after its own
+boot, and never a remote-enable.)
 
-- **Deliberate action.** Remote-enable makes each module restore its saved
+- **Deliberate action.** Remote-enable (ON) makes each module restore its saved
   preset, and switches on modules whose remote you turned off at the panel.
-- One hold sends once; release X or Y and hold again to send again.
+- One hold sends once; release X or Y and hold again to toggle again.
 - Refused with `NOT SENT` plus a reason while firmware-card mode is on, a Cal
   Routine run is open, or a BACKUP/RESTORE/QUERY (or console `=` read) is running.
   If the bus never goes quiet (about 3 s of retries) it says `NOT SENT: bus busy`.

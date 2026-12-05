@@ -16,11 +16,11 @@ static Inputs In(bool x, bool y, Refusal r = OK, bool app_ok = true) {
 // Drives the tracker like Main.cpp does: every action is answered at once.
 struct Rig {
   Tracker t;
-  int polls = 0, remotes = 0;
+  int polls = 0, remotes = 0, disables = 0;
   uint32_t poll_at = 0, remote_at = 0;
   int bus_err = 0;           // what the "bus" answers
   int fail_polls = 0;        // refuse this many POLL_DONE sends first
-  int order[8]; int n = 0;
+  int order[16]; int n = 0;
   Action Step(uint32_t now, const Inputs &in) {
     const Action a = t.Update(now, in);
     if (a == SEND_POLL_DONE) {
@@ -29,6 +29,9 @@ struct Rig {
       t.Sent(now, a, err);
     } else if (a == SEND_REMOTE_ENABLE) {
       if (bus_err == 0) { remotes++; remote_at = now; order[n++] = 2; }
+      t.Sent(now, a, bus_err);
+    } else if (a == SEND_REMOTE_DISABLE) {
+      if (bus_err == 0) { disables++; order[n++] = 3; }
       t.Sent(now, a, bus_err);
     }
     return a;
@@ -80,7 +83,7 @@ static void frames_in_order_with_delay() {
   CHECK(a.t.TakeLogged() && !a.t.TakeLogged());
   CHECK(a.t.Message() == MSG_SENT);
   char rows[2][kCols + 1]; a.t.Rows(rows);
-  CHECK(strstr(rows[0], "REMOTE ENABLE SENT") != nullptr);
+  CHECK(strstr(rows[0], "REMOTE ON") != nullptr && strstr(rows[1], "ALL MODULES") != nullptr);
 }
 
 static void no_resend_while_held_and_rearm() {
@@ -91,10 +94,10 @@ static void no_resend_while_held_and_rearm() {
   a.Hold(10002, 599);
   CHECK(a.polls == 1);                     // the re-hold is still short
   a.Hold(10002, 2000);
-  CHECK(a.polls == 2 && a.remotes == 2);
+  CHECK(a.polls == 1 && a.remotes == 1 && a.disables == 1);   // toggle: 2nd hold = disable
   a.Step(20000, In(false, false));
   a.Hold(20001, 1000);
-  CHECK(a.polls == 3 && a.remotes == 3);
+  CHECK(a.polls == 2 && a.remotes == 2 && a.disables == 1);   // 3rd = enable again
 }
 
 static void refusals() {
@@ -154,6 +157,95 @@ static void retries_and_give_up() {
   CHECK(c.polls == 1 && c.remotes == 0 && c.t.Message() == MSG_PARTIAL);
 }
 
+// Release, then hold again (a fresh hold from t0).
+static void Again(Rig &a, uint32_t t0) { a.Step(t0 - 1, In(false, false)); a.Hold(t0, 2000); }
+
+static void toggle_alternates() {
+  Rig a;
+  CHECK(!a.t.RemoteOn());                   // boots off/unknown
+  a.Hold(0, 2000);                          // 1st: enable, as ever
+  CHECK(a.polls == 1 && a.remotes == 1 && a.disables == 0 && a.t.RemoteOn());
+  Again(a, 5000);                           // 2nd: disable only, no poll-done
+  CHECK(a.polls == 1 && a.remotes == 1 && a.disables == 1 && !a.t.RemoteOn());
+  CHECK(a.order[2] == 3 && a.n == 3);
+  CHECK(a.t.Message() == MSG_OFF_SENT && a.t.TakeLogged());
+  char rows[2][kCols + 1]; a.t.Rows(rows);
+  CHECK(!strcmp(rows[0], "REMOTE OFF") && !strcmp(rows[1], "ALL MODULES (272E: ?)"));
+  CHECK(strlen(rows[1]) <= (size_t)kCols);
+  Again(a, 10000);                          // 3rd: enable again, poll-done first
+  CHECK(a.polls == 2 && a.remotes == 2 && a.disables == 1 && a.t.RemoteOn());
+  CHECK(a.order[3] == 1 && a.order[4] == 2);
+  Again(a, 15000);                          // 4th: disable
+  CHECK(a.disables == 2 && a.polls == 2 && !a.t.RemoteOn());
+  // disable is a single frame: one hold, ~600 ms after the press
+  Rig b;
+  b.Hold(0, 2000); b.Step(2999, In(false, false));
+  const uint32_t t0 = 3000;
+  b.Hold(t0, 700);
+  CHECK(b.disables == 1);
+}
+
+static void refusal_does_not_flip() {
+  Rig a;
+  a.Hold(0, 2000);                          // on
+  a.Step(2999, In(false, false));
+  a.Hold(3000, 1000, true, true, FW_CARD);  // refused disable
+  CHECK(a.disables == 0 && a.t.RemoteOn() && a.t.Message() == MSG_REF_FW);
+  a.Step(4999, In(false, false));
+  a.Hold(5000, 1000);                       // retry: still a disable
+  CHECK(a.disables == 1 && a.polls == 1 && !a.t.RemoteOn());
+  // refusal on an ENABLE hold: stays off, next hold still enables
+  Rig b;
+  b.Hold(0, 1000, true, true, CAL_RUN);
+  CHECK(b.polls == 0 && !b.t.RemoteOn());
+  b.Step(1999, In(false, false)); b.Hold(2000, 2000);
+  CHECK(b.polls == 1 && b.remotes == 1 && b.disables == 0 && b.t.RemoteOn());
+  // refusal appearing mid-disable (retrying) names the refusal, not PARTIAL
+  Rig c;
+  c.Hold(0, 2000); c.Step(2999, In(false, false));
+  c.bus_err = -1;
+  c.Hold(3000, 700);
+  c.bus_err = -1;
+  for (uint32_t k = 3701; k < 4000; ++k) c.Step(k, In(true, true, MASTER_BUSY));
+  CHECK(c.disables == 0 && c.t.RemoteOn() && c.t.Message() == MSG_REF_MASTER);
+}
+
+static void failed_send_does_not_flip() {
+  // failed DISABLE (bus never quiet): state stays on, message says so
+  Rig a;
+  a.Hold(0, 2000);
+  a.Step(2999, In(false, false));
+  a.bus_err = -1;
+  a.Hold(3000, 4000);
+  CHECK(a.disables == 0 && a.t.RemoteOn() && a.t.Message() == MSG_OFF_BUSY && !a.t.Busy());
+  char rows[2][kCols + 1]; a.t.Rows(rows);
+  CHECK(strstr(rows[0], "NOT SENT") && strstr(rows[1], "remote off"));
+  a.bus_err = 0;
+  a.Step(7999, In(false, false)); a.Hold(8000, 1000);
+  CHECK(a.disables == 1 && !a.t.RemoteOn());   // next hold retried the disable
+  // failed ENABLE (poll never goes out): state stays off, next hold enables
+  Rig b;
+  b.bus_err = -1;
+  b.Hold(0, 4000);
+  CHECK(!b.t.RemoteOn());
+  b.bus_err = 0; b.Step(4999, In(false, false)); b.Hold(5000, 2000);
+  CHECK(b.polls == 1 && b.remotes == 1 && b.t.RemoteOn());
+  // enable whose REMOTE frame fails after the poll went out: still off
+  Rig c;
+  c.Hold(0, 600);
+  c.bus_err = -1;
+  c.Hold(601, 4000);
+  CHECK(c.polls == 1 && c.remotes == 0 && !c.t.RemoteOn());
+  // disable retried through busy tries, then sent
+  Rig d;
+  d.Hold(0, 2000); d.Step(2999, In(false, false));
+  d.bus_err = -1;
+  d.Hold(3000, 700);
+  d.bus_err = 0;
+  d.Hold(3701, 1000);
+  CHECK(d.disables == 1 && !d.t.RemoteOn());
+}
+
 static void message_expires() {
   Rig a;
   a.Hold(0, 2000);
@@ -166,6 +258,7 @@ int main() {
   boundary(); single_buttons(); bounce_resets(); frames_in_order_with_delay();
   no_resend_while_held_and_rearm(); refusals(); quadrants_inactive();
   retries_and_give_up(); message_expires();
+  toggle_alternates(); refusal_does_not_flip(); failed_send_does_not_flip();
   printf("test_xy_chord: %d checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
 }
