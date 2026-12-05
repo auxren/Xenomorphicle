@@ -66,6 +66,9 @@ private:
   // loop side
   DebugTest::Sender sender_;
   BusDebug::Snapshot snap_ = {};
+  BusDebug::Snapshot pads_good_ = {};
+  uint32_t pads_good_ms_ = 0;
+  bool pads_have_ = false;
   BusDebug::CaptureInfo cap_ = {};
   int32_t holder_mv_ = BusDebug::kNoHolder;
   uint32_t holder_stamp_ = 0;
@@ -230,8 +233,19 @@ FLASHMEM void AppDebug::RefreshFast(uint32_t now) {
   } else if (!cap_.valid) {
     holder_valid_ = false;
   }
-  if (page_ == DebugAppNS::PAGE_BUS) BusDebug::Read(&snap_);
-  (void)now;
+  if (page_ == DebugAppNS::PAGE_BUS) {
+    BusDebug::Read(&snap_);
+    // One failed pad read must not flash n/a: show the last good pads for up to 1 s.
+    if (snap_.pads_ok) {
+      pads_good_ = snap_;
+      pads_good_ms_ = now;
+      pads_have_ = true;
+    } else if (pads_have_ && uint32_t(now - pads_good_ms_) < 1000u) {
+      snap_.sda_mv = pads_good_.sda_mv; snap_.scl_mv = pads_good_.scl_mv;
+      snap_.sda = pads_good_.sda;       snap_.scl = pads_good_.scl;
+      snap_.pads_ok = true;
+    }
+  }
 }
 
 FLASHMEM void AppDebug::Loop() {
@@ -363,9 +377,11 @@ FLASHMEM void AppDebug::Cell(int x, int y, const char *label, uint32_t v) const 
 FLASHMEM void AppDebug::Field(int y, const char *label, const char *value, bool focused) const {
   graphics.setPrintPos(0, y);
   graphics.print(label);
-  graphics.setPrintPos(84, y);
+  // Right aligned to a common edge (x=126, col 21); longest value is 7 cols.
+  const int vx = 126 - int(strlen(value)) * 6;
+  graphics.setPrintPos(vx, y);
   graphics.print(value);
-  if (focused) graphics.invertRect(83, y - 1, int(strlen(value)) * 6 + 1, 9);
+  if (focused) graphics.invertRect(vx - 1, y - 1, int(strlen(value)) * 6 + 1, 9);
 }
 
 FLASHMEM void AppDebug::DrawHeader() const {
@@ -411,8 +427,8 @@ FLASHMEM void AppDebug::DrawBus() const {
   Cell(0, 20, "ALF", s.etx_alf); Cell(66, 20, "FEF", s.etx_fef);
   Cell(0, 28, "STUCK", s.bus_stuck); Cell(66, 28, "RECOV", s.bus_recovered);
   Cell(0, 36, "STALE", s.fef_stale);
-  graphics.setPrintPos(60, 36);
-  graphics.print("PADS mV 0/1");
+  graphics.setPrintPos(66, 36);
+  graphics.print("PAD mV 0/1");
   graphics.setPrintPos(0, 44);
   if (s.pads_ok) graphics.printf("SDA %4d %d", (int)s.sda_mv, (int)s.sda);
   else graphics.print("SDA  n/a");

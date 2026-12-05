@@ -106,7 +106,7 @@ Counter cell format: label padded to 5 cols + value right-aligned in 5 cols = 10
 y=12  OK       123k NACK       12
 y=20  ALF        3  FEF        0
 y=28  STUCK      1  RECOV      1
-y=36  STALE      0  PADS mV 0/1
+y=36  STALE      0  PAD mV 0/1
 y=44  SDA 3312 1 SCL 3290 1
 ```
 Exact placement:
@@ -114,7 +114,7 @@ Exact placement:
 - Row 20: `ALF` at x=0, `FEF` at x=66.
 - Row 28: `STUCK` at x=0, `RECOV` at x=66 (stuck and recovered, as the brief names them).
 - Row 36: `STALE` at x=0 (this is fef_stale; label it `STALE`, not `FEF STALE`, to fit); the sub-legend
-  `PADS mV 0/1` at x=60 (cols 10-20, 11 cols). It is a column key for the next row, not a value.
+  `PAD mV 0/1` at x=66 (cols 11-20, 10 cols; x=60 butted against the STALE value). It is a column key for the next row, not a value.
 - Row 44: `SDA %4d %d` at x=0 (10 cols), `SCL %4d %d` at x=66 (10 cols). mV is the ADC pad read,
   right-aligned 4 digits (0..3300); the trailing digit is 0 or 1, the pad's logic level. If the pad
   read is unavailable, print `SDA  n/a` (worded), never blank.
@@ -133,7 +133,7 @@ y=28  CAPTURE     [ARMED]
 y=36  LAST  ALF
 y=44  AGE 12s HOLD 120mV
 ```
-- Row 12: label `ALF OUT` at x=0; value at x=84: `OFF`, `A`..`H` (turn order: OFF, A, B ... H, wraps).
+- Row 12: label `ALF OUT` at x=0; value right-aligned to x=126 (7 cols max): `OFF`, `A`..`H` (turn order: OFF, A, B ... H, wraps).
   Default `H` (per spec). Changing it writes the new output immediately; the old output returns to 0 V.
 - Row 20: static line `5 V 1 ms PULSE` at x=0 when an output is chosen; with OFF print
   `NO PULSE OUTPUT` (worded, not blank). Not focusable.
