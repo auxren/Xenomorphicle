@@ -17,7 +17,7 @@ static Inputs In(bool x, bool y, Refusal r = OK, bool app_ok = true) {
 struct Rig {
   Tracker t;
   int polls = 0, remotes = 0, disables = 0;
-  uint32_t poll_at = 0, remote_at = 0;
+  uint32_t poll_at = 0, remote_at = 0, disable_at = 0;
   int bus_err = 0;           // what the "bus" answers
   int fail_polls = 0;        // refuse this many POLL_DONE sends first
   int order[16]; int n = 0;
@@ -31,7 +31,7 @@ struct Rig {
       if (bus_err == 0) { remotes++; remote_at = now; order[n++] = 2; }
       t.Sent(now, a, bus_err);
     } else if (a == SEND_REMOTE_DISABLE) {
-      if (bus_err == 0) { disables++; order[n++] = 3; }
+      if (bus_err == 0) { disables++; disable_at = now; order[n++] = 3; }
       t.Sent(now, a, bus_err);
     }
     return a;
@@ -94,10 +94,10 @@ static void no_resend_while_held_and_rearm() {
   a.Hold(10002, 599);
   CHECK(a.polls == 1);                     // the re-hold is still short
   a.Hold(10002, 2000);
-  CHECK(a.polls == 1 && a.remotes == 1 && a.disables == 1);   // toggle: 2nd hold = disable
+  CHECK(a.polls == 2 && a.remotes == 1 && a.disables == 1);   // toggle: 2nd hold = poll + disable
   a.Step(20000, In(false, false));
   a.Hold(20001, 1000);
-  CHECK(a.polls == 2 && a.remotes == 2 && a.disables == 1);   // 3rd = enable again
+  CHECK(a.polls == 3 && a.remotes == 2 && a.disables == 1);   // 3rd = enable again
 }
 
 static void refusals() {
@@ -165,24 +165,27 @@ static void toggle_alternates() {
   CHECK(!a.t.RemoteOn());                   // boots off/unknown
   a.Hold(0, 2000);                          // 1st: enable, as ever
   CHECK(a.polls == 1 && a.remotes == 1 && a.disables == 0 && a.t.RemoteOn());
-  Again(a, 5000);                           // 2nd: disable only, no poll-done
-  CHECK(a.polls == 1 && a.remotes == 1 && a.disables == 1 && !a.t.RemoteOn());
-  CHECK(a.order[2] == 3 && a.n == 3);
+  const uint32_t first_poll = a.poll_at;
+  Again(a, 5000);                           // 2nd: poll-done, then disable
+  CHECK(a.polls == 2 && a.remotes == 1 && a.disables == 1 && !a.t.RemoteOn());
+  CHECK(a.order[2] == 1 && a.order[3] == 3 && a.n == 4);
+  CHECK(a.poll_at > first_poll && a.disable_at - a.poll_at == kGapMs);
   CHECK(a.t.Message() == MSG_OFF_SENT && a.t.TakeLogged());
   char rows[2][kCols + 1]; a.t.Rows(rows);
-  CHECK(!strcmp(rows[0], "REMOTE OFF") && !strcmp(rows[1], "ALL BUT 272E (?)"));
+  CHECK(!strcmp(rows[0], "REMOTE OFF") && !strcmp(rows[1], "ALL MODULES"));
   CHECK(strlen(rows[1]) <= (size_t)kCols);
   Again(a, 10000);                          // 3rd: enable again, poll-done first
-  CHECK(a.polls == 2 && a.remotes == 2 && a.disables == 1 && a.t.RemoteOn());
-  CHECK(a.order[3] == 1 && a.order[4] == 2);
+  CHECK(a.polls == 3 && a.remotes == 2 && a.disables == 1 && a.t.RemoteOn());
+  CHECK(a.order[4] == 1 && a.order[5] == 2);
   Again(a, 15000);                          // 4th: disable
-  CHECK(a.disables == 2 && a.polls == 2 && !a.t.RemoteOn());
-  // disable is a single frame: one hold, ~600 ms after the press
+  CHECK(a.disables == 2 && a.polls == 4 && !a.t.RemoteOn());
+  // disable: poll ~600 ms after the press, the disable kGapMs later
   Rig b;
   b.Hold(0, 2000); b.Step(2999, In(false, false));
-  const uint32_t t0 = 3000;
-  b.Hold(t0, 700);
-  CHECK(b.disables == 1);
+  b.Hold(3000, 899);
+  CHECK(b.polls == 2 && b.disables == 0);
+  b.Hold(3900, 100);
+  CHECK(b.disables == 1 && b.disable_at == b.poll_at + kGapMs);
 }
 
 static void refusal_does_not_flip() {
@@ -190,24 +193,30 @@ static void refusal_does_not_flip() {
   a.Hold(0, 2000);                          // on
   a.Step(2999, In(false, false));
   a.Hold(3000, 1000, true, true, FW_CARD);  // refused disable
-  CHECK(a.disables == 0 && a.t.RemoteOn() && a.t.Message() == MSG_REF_FW);
+  CHECK(a.disables == 0 && a.polls == 1 && a.t.RemoteOn() && a.t.Message() == MSG_REF_FW);
   a.Step(4999, In(false, false));
   a.Hold(5000, 1000);                       // retry: still a disable
-  CHECK(a.disables == 1 && a.polls == 1 && !a.t.RemoteOn());
+  CHECK(a.disables == 1 && a.polls == 2 && !a.t.RemoteOn());
   // refusal on an ENABLE hold: stays off, next hold still enables
   Rig b;
   b.Hold(0, 1000, true, true, CAL_RUN);
   CHECK(b.polls == 0 && !b.t.RemoteOn());
   b.Step(1999, In(false, false)); b.Hold(2000, 2000);
   CHECK(b.polls == 1 && b.remotes == 1 && b.disables == 0 && b.t.RemoteOn());
-  // refusal appearing mid-disable (retrying) names the refusal, not PARTIAL
+  // refusal while the disable poll is still retrying names the refusal
   Rig c;
   c.Hold(0, 2000); c.Step(2999, In(false, false));
   c.bus_err = -1;
   c.Hold(3000, 700);
-  c.bus_err = -1;
   for (uint32_t k = 3701; k < 4000; ++k) c.Step(k, In(true, true, MASTER_BUSY));
-  CHECK(c.disables == 0 && c.t.RemoteOn() && c.t.Message() == MSG_REF_MASTER);
+  CHECK(c.disables == 0 && c.polls == 1 && c.t.RemoteOn() && c.t.Message() == MSG_REF_MASTER);
+  // refusal between the OFF leg's poll and its disable: partial, still on
+  Rig e;
+  e.Hold(0, 2000); e.Step(2999, In(false, false));
+  e.Hold(3000, 600);
+  CHECK(e.polls == 2);
+  for (uint32_t k = 3601; k < 4500; ++k) e.Step(k, In(true, true, MASTER_BUSY));
+  CHECK(e.disables == 0 && e.t.RemoteOn() && e.t.Message() == MSG_PARTIAL);
 }
 
 static void failed_send_does_not_flip() {
@@ -217,9 +226,9 @@ static void failed_send_does_not_flip() {
   a.Step(2999, In(false, false));
   a.bus_err = -1;
   a.Hold(3000, 4000);
-  CHECK(a.disables == 0 && a.t.RemoteOn() && a.t.Message() == MSG_OFF_BUSY && !a.t.Busy());
+  CHECK(a.disables == 0 && a.polls == 1 && a.t.RemoteOn() && a.t.Message() == MSG_BUS_BUSY && !a.t.Busy());
   char rows[2][kCols + 1]; a.t.Rows(rows);
-  CHECK(strstr(rows[0], "NOT SENT") && strstr(rows[1], "remote off"));
+  CHECK(strstr(rows[0], "NOT SENT") && strstr(rows[1], "poll done"));
   a.bus_err = 0;
   a.Step(7999, In(false, false)); a.Hold(8000, 1000);
   CHECK(a.disables == 1 && !a.t.RemoteOn());   // next hold retried the disable
@@ -236,13 +245,25 @@ static void failed_send_does_not_flip() {
   c.bus_err = -1;
   c.Hold(601, 4000);
   CHECK(c.polls == 1 && c.remotes == 0 && !c.t.RemoteOn());
+  // OFF leg: poll goes out, then the disable never finds a quiet bus: partial, still on
+  Rig f;
+  f.Hold(0, 2000); f.Step(2999, In(false, false));
+  f.Hold(3000, 600);
+  f.bus_err = -1;
+  f.Hold(3601, 4000);
+  CHECK(f.polls == 2 && f.disables == 0 && f.t.RemoteOn() && f.t.Message() == MSG_PARTIAL);
+  f.t.Rows(rows);
+  CHECK(strstr(rows[0], "REMOTE NOT SENT") && strstr(rows[1], "poll done sent only"));
+  f.bus_err = 0;
+  f.Step(8999, In(false, false)); f.Hold(9000, 1500);
+  CHECK(f.disables == 1 && !f.t.RemoteOn());   // next hold retried the whole OFF leg
   // disable retried through busy tries, then sent
   Rig d;
   d.Hold(0, 2000); d.Step(2999, In(false, false));
   d.bus_err = -1;
   d.Hold(3000, 700);
   d.bus_err = 0;
-  d.Hold(3701, 1000);
+  d.Hold(3701, 1500);
   CHECK(d.disables == 1 && !d.t.RemoteOn());
 }
 
