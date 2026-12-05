@@ -110,6 +110,7 @@ static const DefaultEntry kDefaults[] = {
   { TWOCCS("2E"), FOLDER_SYSTEM },   // 200e Modules
   { TWOCCS("RF"), FOLDER_SYSTEM },   // References, voltages
   { TWOCCS("CR"), FOLDER_SYSTEM },   // Cal Routine
+  { TWOCCS("DB"), FOLDER_SYSTEM },   // Debug, bus counters and test
 
   // Starts out of the way, one turn from being brought back.
 };

@@ -7,6 +7,13 @@
 
 #include "BusCapCore.h"
 
+// HolderMv is main-loop code and not small: out of ITCM on the module.
+#ifdef FLASHMEM
+#define BUSDEBUG_COLD FLASHMEM
+#else
+#define BUSDEBUG_COLD
+#endif
+
 namespace BusDebug {
 
 // ---- counters and pads --------------------------------------------------------
@@ -73,7 +80,7 @@ constexpr int32_t kNoHolder = -1;
 constexpr uint16_t kHoldBandMv = 150;
 constexpr uint16_t kHoldMinRun = 8;   // samples; 8 us at 1 MHz
 
-inline int32_t HolderMv(const BusCap::Record& r, const uint8_t* packed) {
+BUSDEBUG_COLD inline int32_t HolderMv(const BusCap::Record& r, const uint8_t* packed) {
   if (!r.filled || !packed || r.trig >= r.n) return kNoHolder;
   const uint8_t bits = r.bits;
   uint32_t best_start = 0, best_len = 0, best_sum = 0;   // best run: lowest mean
@@ -128,7 +135,8 @@ struct CaptureInfo {
   bool valid;        // a record exists
   BusCap::Cause cause;
   uint32_t age_ms;   // since its trigger
-  int32_t holder_mv; // HolderMv() of it, kNoHolder if none
+  int32_t holder_mv; // HolderMv() of it, kNoHolder if none (or not asked for)
+  uint32_t stamp;    // the record's trigger time (ms): changes when the record does
 };
 
 }  // namespace BusDebug

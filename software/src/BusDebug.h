@@ -25,10 +25,12 @@ bool CaptureArm();
 bool CaptureArmed();
 // keep_records false: also frees the record slots, so nothing is held.
 void CaptureDisarm(bool keep_records);
-// Cause / age / holder level of the newest record (holder_mv costs one pass
-// over the record, up to 4096 samples, and 2 KB of stack: call it on a change,
-// not every frame).
-void LastCapture(CaptureInfo* c);
+// Cause / age of the record to show: the ALF-slot record (ALF / OWNTX / MANUAL)
+// if there is one, else the RECOVER record that follows an ALF. c->stamp
+// changes when the record does. with_holder false skips holder_mv (kNoHolder):
+// it costs one pass over the record, up to 4096 samples, and 2 KB of stack, so
+// ask for it only when the stamp has changed, never per frame.
+void LastCapture(CaptureInfo* c, bool with_holder = true);
 
 }  // namespace BusDebug
 #endif
