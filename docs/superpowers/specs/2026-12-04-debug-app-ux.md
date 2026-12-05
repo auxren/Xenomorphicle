@@ -159,28 +159,28 @@ in all four, so a failure's capture freeze and ALF flash are visible as they hap
 ### 6.1 IDLE (settings; focus on one of three fields)
 
 ```
-y=12  COUNT       [2500]
+y=12  COUNT       [100]
 y=20  GAP         [1.5 s]
 y=28  AUTO CAPTURE [ON]
 y=36  RUN TIME ~1h02m
-y=44  HOLD Y 1 SEC TO START
+y=44  HOLD Y: SEND 100
 ```
 - Fields at rows 12, 20, 28, values at x=84, inverted when focused. encL turn: focus; encR turn: value.
-  COUNT: `100` / `500` / `2500`. GAP: `1.5 s` / `0.25 s`. AUTO CAPTURE: `ON` / `OFF` (default ON).
+  COUNT: `100` / `500` / `2500` (default `100`; never persisted, see below). GAP: `1.5 s` / `0.25 s`. AUTO CAPTURE: `ON` / `OFF` (default ON).
   Values wrap-free: turning past an end stops (a stop is clearer than a wrap for 2-3 choices).
 - Row 36 (derived, not focusable): `RUN TIME ~` + count*gap: `%lum%02lus` under 1 h, else `%luh%02lum`.
   2500 x 1.5 s = `~1h02m`; 2500 x 0.25 s = `~10m25s`; 100 x 0.25 s = `~0m25s`.
   If capture is FROZEN and AUTO CAPTURE is ON, replace this row with `REPLACES CAPTURE REC` (20 cols):
   starting would discard the record, and the start is the risky press, so say it before the hold.
-- Row 44: `HOLD Y 1 SEC TO START` (exactly 21 cols). This is the press legend; the footer Y cell also
+- Row 44: `HOLD Y: SEND <count>` (`HOLD Y: SEND 100` ... `HOLD Y: SEND 2500`, 17 cols max). The count is always on the start line so a long run is never started by surprise. COUNT is NOT saved: every entry to the app starts at 100 (RestoreAppData ignores the stored byte; Resume resets it). This is the press legend; the footer Y cell also
   reads `START`.
 - Footer: `oBUS` | `oALF` | `oTEST` filled | Y `START`.
 
 ### 6.2 HOLDING (Y is down, test not yet started)
 
-Row 44 is replaced by a progress bar and the word `HOLD`:
-- `drawFrame(0, 44, 103, 8)` and fill `drawRect(2, 46, fw, 4)` where fw = floor(99 * min(held_ms,1000) / 1000).
-- Word `HOLD` at x=105, y=44 (cols 17.5-20, ends x=129 -> use x=104, ends 128).
+Row 44 is replaced by a progress bar and `SEND <count>`:
+- `drawFrame(0, 44, 64, 8)` and fill `drawRect(2, 46, fw, 4)` where fw = floor(60 * min(held_ms,1000) / 1000).
+- Text `SEND 2500` at x=67, y=44 (9 cols max, ends x=121).
 - Release before 1000 ms: the bar vanishes and row 44 returns to the idle text. Nothing is sent.
 - At 1000 ms (still held): the test starts (RUNNING). Rows 12-36 and footer unchanged while holding.
 - Timing: do NOT use the UI's EVENT_BUTTON_LONG_PRESS (fires at 500 ms, `kLongPressTicks`, too

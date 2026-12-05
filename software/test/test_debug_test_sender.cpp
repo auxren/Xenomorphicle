@@ -21,9 +21,15 @@ static uint32_t StartIt(Sender& s, uint32_t t0 = 100) {
 static Config Cfg(uint8_t c, uint8_t g, bool a) { Config k; k.count_idx = c; k.gap_idx = g; k.auto_arm = a; return k; }
 
 int main() {
+  // default COUNT is 100 and the start line names the count
+  CHECK(Config().Count() == 100);
+  { char l[24];
+    FmtStartLine(l, 100, false); CHECK(!strcmp(l, "HOLD Y: SEND 100"));
+    FmtStartLine(l, 2500, false); CHECK(!strcmp(l, "HOLD Y: SEND 2500") && strlen(l) <= 21);
+    FmtStartLine(l, 2500, true); CHECK(!strcmp(l, "SEND 2500")); }
   // config mapping
   CHECK(Cfg(0, 0, false).Count() == 100 && Cfg(1, 1, false).Count() == 500 && Cfg(2, 1, false).GapMs() == 250);
-  CHECK(Cfg(9, 9, false).Count() == 2500 && Cfg(9, 9, false).GapMs() == 1500);   // out of range is safe
+  CHECK(Cfg(9, 9, false).Count() == 100 && Cfg(9, 9, false).GapMs() == 1500);   // out of range is safe
 
   // hold-to-start: needs the full second, release cancels, bar clamps
   {

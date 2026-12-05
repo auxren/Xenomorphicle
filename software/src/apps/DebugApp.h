@@ -152,7 +152,7 @@ FLASHMEM size_t AppDebug::RestoreAppData(util::StreamBufferReader &stream_buffer
   const uint8_t g = stream_buffer.Read<uint8_t>();
   const uint8_t a = stream_buffer.Read<uint8_t>();
   out_ = o <= DebugAppNS::kOutLast ? o : DebugAppNS::kDefaultOut;
-  cfg_.count_idx = c < 3 ? c : 2;
+  (void)c;   // COUNT is never restored: every entry starts at the 100 default
   cfg_.gap_idx = g < 2 ? g : 0;
   cfg_.auto_arm = a != 0;
   sender_.Configure(cfg_);
@@ -164,6 +164,7 @@ FLASHMEM void AppDebug::Resume() {
   suspended_ = false;
   ForceScaling();
   sender_.Abort();
+  cfg_.count_idx = DebugTest::kDefaultCountIdx;   // each entry: COUNT back to 100
   sender_.Configure(cfg_);
   swallow_ = false;
   __disable_irq();
@@ -488,13 +489,17 @@ FLASHMEM void AppDebug::DrawTest() const {
       graphics.printf("RUN TIME ~%s", d);
     }
     if (st == kHolding) {
-      graphics.drawFrame(0, 44, 103, 8);
-      graphics.drawRect(2, 46, int(99u * sender_.held_ms(now) / kHoldMs), 4);
-      graphics.setPrintPos(104, 44);
-      graphics.print("HOLD");
+      char sl[24];
+      FmtStartLine(sl, cfg_.Count(), true);
+      graphics.drawFrame(0, 44, 64, 8);
+      graphics.drawRect(2, 46, int(60u * sender_.held_ms(now) / kHoldMs), 4);
+      graphics.setPrintPos(67, 44);
+      graphics.print(sl);
     } else {
+      char sl[24];
+      FmtStartLine(sl, cfg_.Count(), false);
       graphics.setPrintPos(0, 44);
-      graphics.print("HOLD Y 1 SEC TO START");
+      graphics.print(sl);
     }
     return;
   }

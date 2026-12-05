@@ -19,6 +19,7 @@ namespace DebugTest {
 
 constexpr uint32_t kHoldMs = 1000;                 // hold Y this long to start
 constexpr uint16_t kCounts[3] = {100, 500, 2500};
+constexpr uint8_t kDefaultCountIdx = 0;           // 100 frames
 constexpr uint16_t kGapsMs[2] = {1500, 250};
 constexpr uint32_t kReleaseMs = 25;                // all buttons up this long before a press can stop
 constexpr uint8_t kCloseTries = 5;                 // closing note-off attempts
@@ -33,10 +34,10 @@ constexpr int32_t kPulseUnits = UnitsForMv(5000);  // 5.000 V
 static_assert(kPulseUnits == 6400, "the ALF pulse is 5 V = 6400 units");
 
 struct Config {
-  uint8_t count_idx = 2;   // into kCounts
+  uint8_t count_idx = kDefaultCountIdx;   // into kCounts (100: a long run is a deliberate choice)
   uint8_t gap_idx = 0;     // into kGapsMs
   bool auto_arm = true;
-  uint16_t Count() const { return kCounts[count_idx < 3 ? count_idx : 2]; }
+  uint16_t Count() const { return kCounts[count_idx < 3 ? count_idx : kDefaultCountIdx]; }
   uint16_t GapMs() const { return kGapsMs[gap_idx < 2 ? gap_idx : 0]; }
 };
 
@@ -184,6 +185,13 @@ DT_COLD inline void FmtCount5(char out[8], uint32_t n) {
   if (n < 100000u) snprintf(out, 8, "%5lu", (unsigned long)n);
   else if (n < 10000000u) snprintf(out, 8, "%4luk", (unsigned long)(n / 1000u));
   else snprintf(out, 8, "%4luM", (unsigned long)(n / 1000000u > 999u ? 999u : n / 1000000u));
+}
+
+// The start line (row 44) always names how many frames the hold will send.
+// Idle: "HOLD Y: SEND 2500" (17 cols max). Holding: "SEND 2500" (9 cols), beside the bar.
+DT_COLD inline void FmtStartLine(char out[24], uint32_t count, bool holding) {
+  if (holding) snprintf(out, 24, "SEND %lu", (unsigned long)count);
+  else snprintf(out, 24, "HOLD Y: SEND %lu", (unsigned long)count);
 }
 
 // m:ss under an hour (12m34s), h:mm over (1h02m); long: always h m s.
