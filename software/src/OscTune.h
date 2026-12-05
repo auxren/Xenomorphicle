@@ -14,9 +14,9 @@
 // An edge of the span that cannot be tuned is dropped rather than failing the
 // run (the top point may need a code past 65535): when the last point, or the
 // point just above the base, cannot converge or its code would clamp at 0 or
-// 65535, the span shrinks by that edge and the run goes on; under 2 points left
-// is NO_RANGE. A point inside the span that cannot converge still fails. A
-// CONVERGE reading that is not ok is retried once before NO_SIGNAL.
+// 65535, or its CONVERGE readings stay not ok after one retry, the span shrinks
+// by that edge and the run goes on; under 2 points left is NO_RANGE (NO_SIGNAL
+// for readings). A point inside the span that cannot converge still fails.
 #pragma once
 #include <stdint.h>
 #include "ScopeFreq.h"  // ScopeFreq::Log2, libm-free
@@ -143,6 +143,9 @@ class Run {
       // One bad reading (a dropout, a missed gate) gets one more try at the
       // same code; two in a row is no signal.
       if (!retried_) { retried_ = true; return; }
+      // At an edge of a span with points to spare this is a point that cannot
+      // be tuned, like one that will not converge: drop the edge and go on.
+      if (last_ - first_ + 1 > 2 && (pt_ == last_ || pt_ == first_ + 1)) { CannotTune(); return; }
       Fail_(Fail::NO_SIGNAL, pt_);
       return;
     }

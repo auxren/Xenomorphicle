@@ -111,9 +111,12 @@ oscillator's audio goes into the Xeno's **IN L**.
   screen reports the span it tuned (e.g. "tuned 1.2 V - 8.4 V").
   *Amendment (Ruling 10):* an edge of the span that cannot be tuned (the top
   point, or the point just above the base, fails to converge or its code
-  would clamp at 0 or 65535) is dropped and the span shrinks, keeping at
-  least two points; a point inside the span that cannot converge still fails.
-  One bad reading while converging is retried once before "no signal".
+  would clamp at 0 or 65535, or its readings while converging are still not
+  ok after one retry) is dropped and the span shrinks, keeping at least two
+  points; a point inside the span that cannot converge or read still fails.
+  One bad reading while converging is retried once. A dropped top point does
+  not touch the low-points hint; a dropped base is not counted as silent
+  (its scan reading was fine).
 - **Reference**: the lowest point of the usable span sets the base
   frequency; each higher point is converged to base × target ratio. (The
   absolute tuning stays the oscillator's own knob.)
