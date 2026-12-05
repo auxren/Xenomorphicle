@@ -111,9 +111,12 @@ oscillator's audio goes into the Xeno's **IN L**.
   screen reports the span it tuned (e.g. "tuned 1.2 V - 8.4 V").
   *Amendment (Ruling 10):* an edge of the span that cannot be tuned (the top
   point, or the point just above the base, fails to converge or its code
-  would clamp at 0 or 65535) is dropped and the span shrinks, keeping at
-  least two points; a point inside the span that cannot converge still fails.
-  One bad reading while converging is retried once before "no signal".
+  would clamp at 0 or 65535, or its readings while converging are still not
+  ok after one retry) is dropped and the span shrinks, keeping at least two
+  points; a point inside the span that cannot converge or read still fails.
+  One bad reading while converging is retried once. A dropped top point does
+  not touch the low-points hint; a dropped base is not counted as silent
+  (its scan reading was fine).
 - **Reference**: the lowest point of the usable span sets the base
   frequency; each higher point is converged to base × target ratio. (The
   absolute tuning stays the oscillator's own knob.)
@@ -179,12 +182,18 @@ settle/gate/tolerance choices are now fixed as follows (`OscTune.h`,
   whose gate straddles the settle is dropped as before.
 - **Reading** = the mean (in the log domain) of N = 4 consecutive OK counter
   results (status OK, 1 sigma under 2 cents) whose spread, max to min, is at
-  most 2 cents. If the first window is wider, the window slides over the next
-  results, up to 8 results in all; no window within 2 cents delivers a not-ok
+  most 3 cents (was 2). If the first window is wider, the window slides over the next
+  results, up to 8 results in all; no window within 3 cents delivers a not-ok
   reading, and the state machine retries once and then reports no signal. A
   result that is not OK restarts the window; three in a row give up at once.
-  2 cents is the counter's own limit, and keeps the mean's error under the 1
-  cent convergence tolerance for a settled pitch.
+  The 2 hour 258 bench run measured reading-to-reading jitter at median 0.42
+  cent, p95 1.16 cents, so the max-min of 4 readings exceeded 2 cents now and
+  then; 3 cents clears that and still keeps the mean's error under the 1 cent
+  convergence tolerance for a settled pitch.
+- **Low-point hint**: when the run is DONE, the span starts above point 0 and
+  every point below it read no signal in the scan (below the IN L counter's
+  10 Hz floor), the result screen adds "LOW POINTS < 10 Hz" / "TURN OSC UP 1-2
+  OCT" under "Saved". Points lost to instability, or a failed run, show none.
 - **Gate**: SLOW (1 s) while the last good frequency is unknown or below
   60 Hz, else FAST (0.1 s; under 60 Hz it holds fewer than six cycles). The
   first point therefore starts SLOW. The user's gate is restored after the run.

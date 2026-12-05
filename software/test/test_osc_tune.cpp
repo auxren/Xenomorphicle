@@ -24,6 +24,8 @@ struct Sim {
   long drop_from = -1, drop_n = 0;
   // Codes within 0.6 point of stuck_point give one fixed pitch, 60 cents sharp.
   int stuck_point = -1;
+  // Off-plain codes (what CONVERGE moves to) within 0.4 point of bad_point read not ok (not silent).
+  int bad_point = -1;
   // Codes below 0.25 point read low_oct octaves off the line (a bad base).
   double low_oct = 0;
   double Point(uint16_t code) const { return ((double)code - 1000.0) / 6000.0; }
@@ -32,7 +34,8 @@ struct Sim {
     ++reads;
     const double p = Point(code);
     const double v = Volts(code);
-    if (p < vmin || p > vmax || (silent_after >= 0 && reads > silent_after)) return Reading{false, 0};
+    if (p < vmin || p > vmax || (silent_after >= 0 && reads > silent_after)) return Reading{false, 0, true};
+    if (bad_point >= 0 && p != std::floor(p) && std::fabs(p - bad_point) < 0.4) return Reading{false, 0};
     if (drop_from >= 0 && reads >= drop_from && reads < drop_from + drop_n) return Reading{false, 0};
     if (stuck) return Reading{true, f0};
     if (stuck_point >= 0 && std::fabs(p - stuck_point) < 0.6)
@@ -93,6 +96,26 @@ static void test_span_found_and_extrapolated() {
   CHECK((int)o.table[1] == (int)o.table[2] - ((int)o.table[3] - (int)o.table[2]));
   CHECK((int)o.table[9] == (int)o.table[8] + ((int)o.table[8] - (int)o.table[7]));
   CHECK((int)o.table[0] == (int)o.table[2] - 2 * ((int)o.table[3] - (int)o.table[2]));
+  CHECK(o.low_lost);   // points 0 and 1 read no signal: below the counter floor
+}
+
+static void test_low_lost_only_for_no_signal_below() {
+  {  // whole span usable: nothing lost
+    Sim s; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::DONE && !r.outcome().low_lost);
+  }
+  {  // bottom points unstable (noisy, not silent): no hint
+    Sim s; s.noisy_point = 1; s.noise_cents = 10; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::DONE && r.outcome().first == 2 && !r.outcome().low_lost);
+  }
+  {  // top lost to silence, bottom intact: no hint
+    Sim s; s.vmax = 8.0; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::DONE && r.outcome().first == 0 && !r.outcome().low_lost);
+  }
+  {  // a failed run carries no hint
+    Sim s; s.stuck = true; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::FAILED && !r.outcome().low_lost);
+  }
 }
 
 // A 1 V/oct oscillator on the Xenomorpher's 1.2 V points: 1.2 octaves per point.
@@ -202,12 +225,37 @@ static void test_one_bad_converge_reading_recovers() {
   AllWithin1Cent(s, r.outcome(), 1.0);
 }
 
-static void test_two_bad_converge_readings_fail_no_signal() {
-  Sim s; s.gain = 1.03; s.drop_from = kPoints * kScanReads + 1; s.drop_n = 2;
-  Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+// Bench 2026-12-05: the top point scans fine but reads not ok while converging.
+static void test_unreadable_top_point_shrinks_span() {
+  Sim s; s.gain = 1.03; s.bad_point = 10; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  const Outcome &o = r.outcome();
+  CHECK(r.phase() == Phase::DONE);
+  CHECK(o.first == 0 && o.last == 9);
+  CHECK(!o.low_lost);
+  AllWithin1Cent(s, o, 1.0);
+}
+
+static void test_unreadable_point_above_base_drops_base() {
+  Sim s; s.gain = 1.03; s.bad_point = 1; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  const Outcome &o = r.outcome();
+  CHECK(r.phase() == Phase::DONE);
+  CHECK(o.first == 1 && o.last == 10);
+  CHECK(!o.low_lost);  // the dropped base read fine in the scan
+}
+
+static void test_unreadable_interior_point_fails_no_signal() {
+  Sim s; s.gain = 1.03; s.bad_point = 5; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
   CHECK(r.phase() == Phase::FAILED);
   CHECK(r.outcome().fail == Fail::NO_SIGNAL);
-  CHECK(r.outcome().point == 1);
+  CHECK(r.outcome().point == 5);
+}
+
+// With only two points left an unreadable one is NO_SIGNAL, not a shrink.
+static void test_unreadable_edge_keeps_two_point_floor() {
+  Sim s; s.gain = 1.03; s.vmin = 4.0; s.vmax = 5.0; s.bad_point = 5; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+  CHECK(r.phase() == Phase::FAILED);
+  CHECK(r.outcome().fail == Fail::NO_SIGNAL);
+  CHECK(r.outcome().point == 5);
 }
 
 static void test_silence_mid_run_fails_cleanly() {
@@ -234,6 +282,7 @@ int main() {
   test_wide_octaves_corrected();
   test_curved_top_corrected();
   test_span_found_and_extrapolated();
+  test_low_lost_only_for_no_signal_below();
   test_scale_1v_targets_1v2_octaves_per_point();
   test_point_mv_1000();
   test_unstable_point_splits_span();
@@ -243,7 +292,10 @@ int main() {
   test_top_point_past_full_scale_shrinks_span();
   test_bottom_point_clamp_drops_base();
   test_one_bad_converge_reading_recovers();
-  test_two_bad_converge_readings_fail_no_signal();
+  test_unreadable_top_point_shrinks_span();
+  test_unreadable_point_above_base_drops_base();
+  test_unreadable_interior_point_fails_no_signal();
+  test_unreadable_edge_keeps_two_point_floor();
   test_silence_mid_run_fails_cleanly();
   test_abort_stops();
   printf("%d checks, %d failures\n", checks, fails);

@@ -14,9 +14,9 @@
 // An edge of the span that cannot be tuned is dropped rather than failing the
 // run (the top point may need a code past 65535): when the last point, or the
 // point just above the base, cannot converge or its code would clamp at 0 or
-// 65535, the span shrinks by that edge and the run goes on; under 2 points left
-// is NO_RANGE. A point inside the span that cannot converge still fails. A
-// CONVERGE reading that is not ok is retried once before NO_SIGNAL.
+// 65535, or its CONVERGE readings stay not ok after one retry, the span shrinks
+// by that edge and the run goes on; under 2 points left is NO_RANGE (NO_SIGNAL
+// for readings). A point inside the span that cannot converge still fails.
 #pragma once
 #include <stdint.h>
 #include "ScopeFreq.h"  // ScopeFreq::Log2, libm-free
@@ -29,7 +29,7 @@ constexpr int kMaxPasses = 8;
 constexpr int kScanReads = 2;
 constexpr double kScanSpreadCents = 5.0;
 // Per code change, before any counter result counts. The oscillator's tune
-// lag and the DAC's slew need to die away to well under the 2 cent spread the
+// lag and the DAC's slew need to die away to well under the 3 cent spread the
 // glue then demands (OscTuneGlue kMaxSpreadCents); bench runs on a 258 showed
 // 150 ms was too short (owner request 2026-12-04).
 constexpr int kSettleMs = 400;
@@ -38,21 +38,28 @@ enum class Scale : uint8_t { V1 = 1, V1_2 = 2 };
 enum class Phase : uint8_t { IDLE, SCAN, CONVERGE, DONE, FAILED };
 enum class Fail : uint8_t { NONE, NO_RANGE, NO_SIGNAL, NO_CONVERGE, ABORTED };
 
-struct Reading { bool ok; double hz; };
+// silent: only meaningful when !ok; true when the glue saw nothing but silence
+// (no crossings, or too low for the gate) and no sign of a signal, as opposed to
+// an unstable, too quiet or timed-out reading.
+struct Reading { bool ok; double hz; bool silent = false; };
 struct Request { uint16_t code; };
 struct Outcome {
   Fail fail;
   int8_t point;
   int8_t first, last;
   uint16_t table[kPoints];
+  // DONE only: every point below the span read no signal at all in the scan
+  // (and there is at least one), i.e. the oscillator ran below the counter's
+  // floor there. Not set for points lost to instability or to a failed tune.
+  bool low_lost;
 };
 
 class Run {
  public:
   void Start(const uint16_t plain[kPoints], Scale s, uint16_t point_mv = 1200) {
-    for (int k = 0; k < kPoints; ++k) { plain_[k] = plain[k]; out_.table[k] = plain[k]; usable_[k] = false; scan_log_[k] = 0; }
+    for (int k = 0; k < kPoints; ++k) { plain_[k] = plain[k]; out_.table[k] = plain[k]; usable_[k] = false; scan_log_[k] = 0; nosig_[k] = false; }
     oct_per_point_ = (double)(point_mv ? point_mv : 1200) / ((s == Scale::V1) ? 1000.0 : 1200.0);
-    out_.fail = Fail::NONE; out_.point = 0; out_.first = -1; out_.last = -1;
+    out_.fail = Fail::NONE; out_.point = 0; out_.first = -1; out_.last = -1; out_.low_lost = false;
     retried_ = false;
     phase_ = Phase::SCAN;
     pt_ = 0; code_ = plain_[0];
@@ -80,6 +87,9 @@ class Run {
   void OnScan(const Reading &r) {
     if (!r.ok || !(r.hz > 0)) {
       bad_ = true;
+      // Silent only when the very first read at the point was: a signal that
+      // read fine and then dropped out is not "below the floor".
+      if (reads_ == 0 && r.silent) nosig_[pt_] = true;
     } else {
       if (reads_ == 0 || r.hz < lo_) lo_ = r.hz;
       if (reads_ == 0 || r.hz > hi_) hi_ = r.hz;
@@ -133,6 +143,9 @@ class Run {
       // One bad reading (a dropout, a missed gate) gets one more try at the
       // same code; two in a row is no signal.
       if (!retried_) { retried_ = true; return; }
+      // At an edge of a span with points to spare this is a point that cannot
+      // be tuned, like one that will not converge: drop the edge and go on.
+      if (last_ - first_ + 1 > 2 && (pt_ == last_ || pt_ == first_ + 1)) { CannotTune(); return; }
       Fail_(Fail::NO_SIGNAL, pt_);
       return;
     }
@@ -194,11 +207,15 @@ class Run {
     const long hi_step = (long)out_.table[last_] - (long)out_.table[last_ - 1];
     for (int k = last_ + 1; k < kPoints; ++k)
       out_.table[k] = Clamp((long)out_.table[last_] + (long)(k - last_) * hi_step);
+    bool lost = first_ > 0;
+    for (int k = 0; k < first_; ++k) lost = lost && nosig_[k];
+    out_.low_lost = lost;
     phase_ = Phase::DONE;
   }
 
   uint16_t plain_[kPoints] = {};
   bool usable_[kPoints] = {};
+  bool nosig_[kPoints] = {};  // SCAN: the point's reading was silent (no signal at all)
   double scan_log_[kPoints] = {};
   Outcome out_ = {};
   Phase phase_ = Phase::IDLE;
