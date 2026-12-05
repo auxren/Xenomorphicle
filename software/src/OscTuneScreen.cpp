@@ -326,6 +326,10 @@ FLASHMEM void OscTuneScreen::Draw() const {
     OscTuneGlue::SpanText(b, sizeof b, o.first, o.last);
     PrintAt(2, RowY(0), b);
     PrintAt(2, RowY(1), "Saved");
+    if (OscTuneGlue::LowHintLine(o, 0)) {
+      PrintAt(2, RowY(2), OscTuneGlue::LowHintLine(o, 0));
+      PrintAt(2, RowY(3), OscTuneGlue::LowHintLine(o, 1));
+    }
   } else {
     OscTuneGlue::Lines lines;
     OscTuneGlue::FailLines(o.fail, o.point, &lines);

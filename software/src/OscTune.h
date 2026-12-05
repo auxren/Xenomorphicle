@@ -29,7 +29,7 @@ constexpr int kMaxPasses = 8;
 constexpr int kScanReads = 2;
 constexpr double kScanSpreadCents = 5.0;
 // Per code change, before any counter result counts. The oscillator's tune
-// lag and the DAC's slew need to die away to well under the 2 cent spread the
+// lag and the DAC's slew need to die away to well under the 3 cent spread the
 // glue then demands (OscTuneGlue kMaxSpreadCents); bench runs on a 258 showed
 // 150 ms was too short (owner request 2026-12-04).
 constexpr int kSettleMs = 400;
@@ -45,14 +45,18 @@ struct Outcome {
   int8_t point;
   int8_t first, last;
   uint16_t table[kPoints];
+  // DONE only: every point below the span read no signal at all in the scan
+  // (and there is at least one), i.e. the oscillator ran below the counter's
+  // floor there. Not set for points lost to instability or to a failed tune.
+  bool low_lost;
 };
 
 class Run {
  public:
   void Start(const uint16_t plain[kPoints], Scale s, uint16_t point_mv = 1200) {
-    for (int k = 0; k < kPoints; ++k) { plain_[k] = plain[k]; out_.table[k] = plain[k]; usable_[k] = false; scan_log_[k] = 0; }
+    for (int k = 0; k < kPoints; ++k) { plain_[k] = plain[k]; out_.table[k] = plain[k]; usable_[k] = false; scan_log_[k] = 0; nosig_[k] = false; }
     oct_per_point_ = (double)(point_mv ? point_mv : 1200) / ((s == Scale::V1) ? 1000.0 : 1200.0);
-    out_.fail = Fail::NONE; out_.point = 0; out_.first = -1; out_.last = -1;
+    out_.fail = Fail::NONE; out_.point = 0; out_.first = -1; out_.last = -1; out_.low_lost = false;
     retried_ = false;
     phase_ = Phase::SCAN;
     pt_ = 0; code_ = plain_[0];
@@ -87,6 +91,7 @@ class Run {
     }
     ++reads_;
     if (!bad_ && reads_ < kScanReads) return;  // more readings at this point
+    if (bad_) nosig_[pt_] = true;
     if (!bad_) {
       usable_[pt_] = ScopeFreq::kCentsPerOctave * ScopeFreq::Log2(hi_ / lo_) <= kScanSpreadCents;
       scan_log_[pt_] = ScopeFreq::Log2(sum_ / reads_);
@@ -194,11 +199,15 @@ class Run {
     const long hi_step = (long)out_.table[last_] - (long)out_.table[last_ - 1];
     for (int k = last_ + 1; k < kPoints; ++k)
       out_.table[k] = Clamp((long)out_.table[last_] + (long)(k - last_) * hi_step);
+    bool lost = first_ > 0;
+    for (int k = 0; k < first_; ++k) lost = lost && nosig_[k];
+    out_.low_lost = lost;
     phase_ = Phase::DONE;
   }
 
   uint16_t plain_[kPoints] = {};
   bool usable_[kPoints] = {};
+  bool nosig_[kPoints] = {};  // SCAN: the point gave a not-ok reading
   double scan_log_[kPoints] = {};
   Outcome out_ = {};
   Phase phase_ = Phase::IDLE;

@@ -93,6 +93,26 @@ static void test_span_found_and_extrapolated() {
   CHECK((int)o.table[1] == (int)o.table[2] - ((int)o.table[3] - (int)o.table[2]));
   CHECK((int)o.table[9] == (int)o.table[8] + ((int)o.table[8] - (int)o.table[7]));
   CHECK((int)o.table[0] == (int)o.table[2] - 2 * ((int)o.table[3] - (int)o.table[2]));
+  CHECK(o.low_lost);   // points 0 and 1 read no signal: below the counter floor
+}
+
+static void test_low_lost_only_for_no_signal_below() {
+  {  // whole span usable: nothing lost
+    Sim s; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::DONE && !r.outcome().low_lost);
+  }
+  {  // bottom points unstable (noisy, not silent): no hint
+    Sim s; s.noisy_point = 1; s.noise_cents = 10; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::DONE && r.outcome().first == 2 && !r.outcome().low_lost);
+  }
+  {  // top lost to silence, bottom intact: no hint
+    Sim s; s.vmax = 8.0; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::DONE && r.outcome().first == 0 && !r.outcome().low_lost);
+  }
+  {  // a failed run carries no hint
+    Sim s; s.stuck = true; Run r; r.Start(kPlain, Scale::V1_2); Drive(r, s);
+    CHECK(r.phase() == Phase::FAILED && !r.outcome().low_lost);
+  }
 }
 
 // A 1 V/oct oscillator on the Xenomorpher's 1.2 V points: 1.2 octaves per point.
@@ -234,6 +254,7 @@ int main() {
   test_wide_octaves_corrected();
   test_curved_top_corrected();
   test_span_found_and_extrapolated();
+  test_low_lost_only_for_no_signal_below();
   test_scale_1v_targets_1v2_octaves_per_point();
   test_point_mv_1000();
   test_unstable_point_splits_span();
