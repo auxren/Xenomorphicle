@@ -56,7 +56,7 @@ OC_APP_CLASS(AppLinnStrument, TWOCCS("LS"), "LinnStrument", "Linn"),
 public:
   // mode, base_note, scale_1v2, bend_default (4) + 4 modes x 8 outputs x
   // {fn, arg} (64) + clock mode, clock_out, run_out, tr_in, tr_div (5) +
-  // tagged linn_div (1) + tagged pitch_bus and slide_range (2). 73- and
+  // tagged linn_div (1) + tagged channel and slide_range (2). 73- and
   // 74-byte saves (no linn_div / no bus settings) still restore.
   OC_APP_INTERFACE_DECLARE(AppLinnStrument, 76);
 
@@ -145,6 +145,7 @@ private:
 
   void ForceScaling();
   void SetMode(linn::Mode m);
+  void SetChannel(uint8_t ch);
   void RequestReset();
   void RequestRelease();
   void Suspend();
@@ -205,6 +206,11 @@ FLASHMEM void AppLinnStrument::SetMode(linn::Mode m) {
   settings_.mode = m;
   RequestReset();   // Engine caches mode and voice count
   ForceScaling();   // outputs change function with the mode
+}
+
+FLASHMEM void AppLinnStrument::SetChannel(uint8_t ch) {
+  settings_.channel = ch;
+  RequestReset();   // held notes and learned ranges belong to the old channel
 }
 
 FLASHMEM void AppLinnStrument::Init() {
@@ -393,6 +399,9 @@ void AppLinnStrument::PumpMidiIn(Dev &device) {
     } else {
       if (!msgrx) continue;
       status = (uint8_t)(type | ((device.getChannel() - 1) & 0x0F));
+      // Other channels never reach the ring or the engine (MPE zones on one
+      // stream, a stray MCM); also keeps them from filling the ring.
+      if (!linn::ChannelAccepts(settings_.channel, status)) continue;
     }
     __disable_irq();
     rx_.push(status, device.getData1(), device.getData2());
@@ -518,7 +527,9 @@ FLASHMEM size_t AppLinnStrument::SaveAppData(util::StreamBufferWriter &sb) const
   sb.Write<uint8_t>(clock_.tr_in);
   sb.Write<uint8_t>(clock_.tr_div);
   sb.Write<uint8_t>((uint8_t)(LinnAppNS::kLinnDivTag | clock_.linn_div));
-  sb.Write<uint8_t>((uint8_t)(LinnAppNS::kPitchBusTag | settings_.pitch_bus));
+  // The slot that used to hold pitch_bus (ignored on restore, always 0): now the
+  // MIDI channel, same size. An old save's 0xE0-tagged byte fails the 0xA0 test.
+  sb.Write<uint8_t>(linn::EncodeChannel(settings_.channel));
   sb.Write<uint8_t>((uint8_t)(LinnAppNS::kSlideTag |
       (settings_.slide_range == 12 ? 0 : settings_.slide_range == 48 ? 2 : 1)));
   return sb.overflow() ? 0 : sb.written();
@@ -555,8 +566,8 @@ FLASHMEM size_t AppLinnStrument::RestoreAppData(util::StreamBufferReader &sb) {
   // Bus settings came later still: 73/74-byte saves have none, and a padding
   // byte fails the tag test.
   if (sb.available()) {
-    const uint8_t b = sb.Read<uint8_t>();
-    (void)b;   // the stored pitch_bus is ignored: pitch is CV only
+    const uint8_t b = sb.Read<uint8_t>();   // pitch_bus (ignored) or channel
+    s.channel = linn::DecodeChannel(b);
   }
   if (sb.available()) {
     const uint8_t b = sb.Read<uint8_t>();
@@ -664,7 +675,7 @@ FLASHMEM bool AppLinnStrument::ArgEditable(uint8_t o) const {
 FLASHMEM uint8_t AppLinnStrument::RowCount() const {
   switch (page_) {
     case 1: return linn::kOutputs;
-    case 2: return 5;
+    case 2: return 6;
     case 3: return clock_.mode == linn::CLOCK_OFF ? 1
                  : clock_.mode == linn::CLOCK_FROM_LINN ? 4 : 3;
     default: return 0;
@@ -790,17 +801,20 @@ FLASHMEM void AppLinnStrument::DrawOutputs() const {
 FLASHMEM void AppLinnStrument::DrawSettings() const {
   Chrome("SETTINGS", nullptr);
   char b[20];
-  // Five rows, all visible. The last is an action: R opens the Tune screen.
-  for (int r = 0; r < 5; ++r) {
-    const int y = 13 + 8 * r;
-    if (r == 4) {
+  // Six rows, five visible: the window scrolls down by one when focus reaches
+  // the last. The last row is an action: R opens the Tune screen.
+  const int first = cursor_[2] >= 5 ? 1 : 0;
+  for (int i = 0; i < 5; ++i) {
+    const int r = first + i;
+    const int y = 13 + 8 * i;
+    if (r == 5) {
       const char *t = tune_busy_ ? "Tune: counter busy" : "Tune output...";
       graphics.setPrintPos(2, y);
       graphics.print(t);
       if (r == cursor_[2]) graphics.invertRect(1, y - 1, 6 * (int)strlen(t) + 2, 9);
       continue;
     }
-    static const char* const labels[4] = {"Mode", "Pitch scale", "Base note", "Bend range"};
+    static const char* const labels[5] = {"Mode", "Pitch scale", "Base note", "Bend range", "MIDI channel"};
     graphics.setPrintPos(2, y);
     graphics.print(labels[r]);
     switch (r) {
@@ -811,7 +825,11 @@ FLASHMEM void AppLinnStrument::DrawSettings() const {
         snprintf(b, sizeof b, "%s%d (%d)", LinnAppNS::note_names[n % 12], n / 12 - 1, n);
         break;
       }
-      default: snprintf(b, sizeof b, "%d semi", (int)settings_.bend_default); break;
+      case 3: snprintf(b, sizeof b, "%d semi", (int)settings_.bend_default); break;
+      default:
+        if (settings_.channel == 0) snprintf(b, sizeof b, "All");
+        else snprintf(b, sizeof b, "%d", (int)settings_.channel);
+        break;
     }
     graphics.setPrintPos(72, y);
     graphics.print(b);
@@ -820,7 +838,7 @@ FLASHMEM void AppLinnStrument::DrawSettings() const {
       else graphics.invertRect(1, y - 1, 70, 9);
     }
   }
-  Footer(editing_ ? "R DONE" : cursor_[2] == 4 ? (tune_busy_ ? nullptr : "R TUNE") : "R EDIT");
+  Footer(editing_ ? "R DONE" : cursor_[2] == 5 ? (tune_busy_ ? nullptr : "R TUNE") : "R EDIT");
 }
 
 FLASHMEM void AppLinnStrument::DrawClock() const {
@@ -951,7 +969,7 @@ FLASHMEM void AppLinnStrument::HandleButtonEvent(const UI::Event &event) {
       break;
     }
     case 2:
-      if (cursor_[2] == 4) OpenTune();
+      if (cursor_[2] == 5) OpenTune();
       else editing_ = !editing_;
       break;
     case 3: editing_ = !editing_; break;
@@ -992,6 +1010,11 @@ FLASHMEM void AppLinnStrument::EditValue(int dir, int mag) {
         const int b = clampi((int)settings_.bend_default + dir, 1, 96);
         // Channels whose range the controller sent (RPN 0 / MCM) keep it.
         if (b != (int)settings_.bend_default) { settings_.bend_default = (uint8_t)b; bend_changed_ = true; }
+        break;
+      }
+      case 4: {
+        const int c = clampi((int)settings_.channel + dir, 0, 16);
+        if (c != (int)settings_.channel) SetChannel((uint8_t)c);
         break;
       }
     }
