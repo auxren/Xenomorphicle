@@ -537,7 +537,70 @@ static void test_level_outputs_cap_at_10v() {
   }
 }
 
+// The LinnStrument is split: MPE lower zone (ch 1-8) feeds another synth, One
+// Channel mode on 16 feeds this app. The filter sits in front of the engine
+// (PumpMidiIn); this mirrors it with the same predicate.
+static void feed(Engine& e, uint8_t channel, uint8_t st, uint8_t d1, uint8_t d2) {
+  if (ChannelAccepts(channel, st)) e.OnMessage(st, d1, d2, 0);
+}
+
+static void test_channel_filter() {
+  Settings s = mkp(); s.bend_default = 12; Engine e; e.Reset(s);
+  const uint8_t ch = 16;
+  // Left half: MPE notes, bend, MCM (RPN 6 on ch 1 -> 15 members at 48).
+  feed(e, ch, 0x91, 60, 100); feed(e, ch, 0xE1, 0x7F, 0x7F);
+  feed(e, ch, 0xB0, 101, 0); feed(e, ch, 0xB0, 100, 6); feed(e, ch, 0xB0, 6, 7);
+  feed(e, ch, 0x98, 70, 90);
+  CHECK(e.HeldCount() == 0);
+  CHECK(e.Track().Chan(1).range == 12 && e.Track().Chan(1).bend == 0);
+  // Right half on ch 16 passes: note, bend, poly AT, CC74.
+  feed(e, ch, 0x9F, 64, 100);
+  CHECK(e.HeldCount() == 1 && e.Track().HeldAt(0).ch == 15);
+  feed(e, ch, 0xEF, 0x00, 0x60);
+  CHECK(e.Track().Chan(15).bend == 4096);
+  feed(e, ch, 0xAF, 64, 77);
+  CHECK(e.Track().Pressure(15, 64) == 77);
+  feed(e, ch, 0xBF, 74, 99);
+  CHECK(e.Track().Chan(15).y == 99);
+  feed(e, ch, 0x8F, 64, 40);
+  CHECK(e.HeldCount() == 0 && e.Track().LastReleaseVel() == 40);
+  // MCM from ch 1 is ignored even with a range-bearing RPN 0 on ch 3.
+  Engine e2; e2.Reset(s);
+  feed(e2, ch, 0xB0, 101, 0); feed(e2, ch, 0xB0, 100, 6); feed(e2, ch, 0xB0, 6, 3);
+  CHECK(e2.Track().Chan(1).range == 12 && e2.Track().Chan(0).range == 12);
+  // All passes everything.
+  Engine e3; e3.Reset(s);
+  feed(e3, 0, 0x91, 60, 100);
+  CHECK(e3.HeldCount() == 1);
+  CHECK(ChannelAccepts(ch, 0xF8) && ChannelAccepts(ch, 0xFA));   // realtime
+  CHECK(ChannelAccepts(1, 0x90) && !ChannelAccepts(1, 0x91));
+}
+
+static void test_bend_range_two_semitones() {
+  Settings s = mkp(); s.bend_default = 2; Engine e; e.Reset(s);
+  const int32_t mid = kFullScale / 2;
+  e.OnMessage(0x9F, 60, 100, 0);
+  e.OnMessage(0xEF, 0x7F, 0x7F, 0);                      // full up: +2 st
+  CHECK(e.Value(s, 7, 0) == mid + 8191 * 2 / 64);
+  e.OnMessage(0xEF, 0x00, 0x00, 0);
+  CHECK(e.Value(s, 7, 0) == mid - 8192 * 2 / 64);
+  CHECK(e.Track().Chan(15).range == 2);
+}
+
+static void test_channel_storage_compat() {
+  // Old saves carried 0xE0|pitch_bus in this slot (or a padding byte): All.
+  CHECK(DecodeChannel(0xE0) == 0 && DecodeChannel(0xE2) == 0);
+  CHECK(DecodeChannel(0x00) == 0 && DecodeChannel(0xFF) == 0);
+  for (uint8_t c = 0; c <= 16; ++c) CHECK(DecodeChannel(EncodeChannel(c)) == c);
+  CHECK(DecodeChannel(0xA0 | 17) == 0);
+  Settings s; InitSettings(s);
+  CHECK(s.channel == 0 && s.bend_default == 48);
+}
+
 int main() {
+  test_channel_filter();
+  test_bend_range_two_semitones();
+  test_channel_storage_compat();
   test_level_outputs_cap_at_10v();
   test_set_pitch_to_leaves_outputs();
   test_migrate_legacy_slide();

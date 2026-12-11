@@ -144,6 +144,11 @@ Oren picked 1.
   channel-per-row and single-channel modes all fall out of this without a mode
   switch. Bend range: from RPN 0 / MCM when received, otherwise the manual
   setting (default 48; set 2 or 12 for single-channel use).
+  MIDI channel (Settings): All (default) or 1-16. A set channel drops every
+  other channel before the engine (notes, bend, CCs, MCM; clock still passes),
+  for a split controller whose other half feeds another synth. Stored in the
+  old pitch_bus byte slot as 0xA0 | 0-16, so saves keep their size and old
+  saves load as All.
 - **Mono behavior:** last-note priority. A tracks the sounding finger's note +
   that channel's bend; C/D follow that same channel. Releasing returns to the
   most recent still-held note, with its channel's expression. Gate B stays high

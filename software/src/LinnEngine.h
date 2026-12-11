@@ -241,7 +241,23 @@ struct Settings {
   uint8_t pitch_bus = 0;     // Mono: 0 CV (default), 1 bus A, 2 bus B
   uint8_t slide_range = 24;  // unused since bend left the pitch path; kept so
                              // stored presets keep their size and layout
+  uint8_t channel = 0;       // MIDI receive channel: 0 = All, 1-16 = only that one
 };
+
+// Storage byte for the channel: tag 0xA0 | (0 = All, 1-16). It sits in the slot
+// that used to carry pitch_bus (tag 0xE0), so the saved size is unchanged and an
+// old save (or a padding byte) fails the tag test and decodes as All.
+constexpr uint8_t kChannelStoreTag = 0xA0;
+inline uint8_t EncodeChannel(uint8_t ch) { return (uint8_t)(kChannelStoreTag | (ch <= 16 ? ch : 0)); }
+inline uint8_t DecodeChannel(uint8_t b) {
+  return ((b & 0xE0) == kChannelStoreTag && (b & 0x1F) <= 16) ? (uint8_t)(b & 0x1F) : 0;
+}
+
+// Channel filter, applied where MIDI enters the app (before the engine and the
+// Tracker ever see a message). Realtime/system bytes (>= 0xF0) always pass.
+inline bool ChannelAccepts(uint8_t channel, uint8_t status) {
+  return channel == 0 || status >= 0xF0 || (uint8_t)(status & 0x0F) == (uint8_t)(channel - 1);
+}
 
 inline void InitSettings(Settings& s) {
   s.mode = MODE_MONO;
@@ -250,6 +266,7 @@ inline void InitSettings(Settings& s) {
   s.bend_default = 48;
   s.pitch_bus = 0;
   s.slide_range = 24;
+  s.channel = 0;
   for (uint8_t m = 0; m < MODE_COUNT; ++m) DefaultLayout((Mode)m, s.layout[m]);
 }
 
